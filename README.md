@@ -1,4 +1,4 @@
-# DiffBot 
+# DiffBot
 
 [![CI](https://github.com/ros-mobile-robots/diffbot/actions/workflows/diffbot_ci_action.yml/badge.svg?branch=noetic-devel&event=push)](https://github.com/ros-mobile-robots/diffbot/actions/workflows/diffbot_ci_action.yml)
 [![Firmware](https://github.com/ros-mobile-robots/diffbot/actions/workflows/firmware.yml/badge.svg?branch=noetic-devel&event=push)](https://github.com/ros-mobile-robots/diffbot/actions/workflows/firmware.yml)
@@ -6,52 +6,41 @@
 [![Robot container](https://github.com/ros-mobile-robots/diffbot/actions/workflows/robot_container.yml/badge.svg?branch=noetic-devel&event=push)](https://github.com/ros-mobile-robots/diffbot/actions/workflows/robot_container.yml)
 [![Documentation CI](https://github.com/ros-mobile-robots/ros-mobile-robots.github.io/actions/workflows/ci.yml/badge.svg)](https://github.com/ros-mobile-robots/ros-mobile-robots.github.io/actions/workflows/ci.yml)
 
-DiffBot is an autonomous differential drive robot with two wheels. Its main processing unit is a Raspberry Pi 4 B running Ubuntu Mate 20.04 and the ROS 1 (ROS Noetic) middleware. This respository contains ROS driver packages, ROS Control Hardware Interface for the real robot and configurations for simulating DiffBot. The formatted documentation can be found at: https://ros-mobile-robots.com.
+This repository holds the software of two differential drive robots, DiffBot and Remo. A differential drive robot steers with the speed difference between its two driven wheels. The [ROS 1 Noetic](https://wiki.ros.org/noetic) packages provide the hardware interface, the drivers, and the configuration for simulation, mapping and navigation. The firmware runs on the robots' Teensy microcontroller and exchanges ROS messages with the Raspberry Pi over USB. [ros-mobile-robots.com](https://ros-mobile-robots.com) explains how the robots and their software work, and how to build them.
 
-| DiffBot | Lidar SLAMTEC RPLidar A2 | 
-|:-------:|:-----------------:|
-|  [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/diffbot/diffbot-front.png" width="700">](https://youtu.be/IcYkQyzUqik) | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/diffbot/rplidara2.png" width="700">](https://fjp.at/projects/diffbot/) |
+**Where to start:** [build the workspace](#build), then [drive the robot in the simulation](#in-the-simulation) on your PC. For a real robot, continue with [Navigating and mapping on the real robot](#navigating-and-mapping-on-the-real-robot).
 
-If you are looking for a 3D printable modular base, see the [`remo_description`](https://github.com/ros-mobile-robots/remo_description) repository. You can use it directly with the software of this `diffbot` repository.
+| DiffBot | Remo | Remo in Gazebo |
+|:-------:|:----:|:--------------:|
+| [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/diffbot/diffbot-front.png" width="300" alt="DiffBot from the front, with its RPLidar on the acrylic kit chassis">](https://fjp.at/projects/diffbot/) | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/remo/remo_front_side.jpg" width="300" alt="Remo with its 3D printed frame, RPLidar, Raspberry Pi and camera">](https://ros-mobile-robots.com/hardware/) | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/remo/remo-gazebo.png" width="300" alt="Remo in the Gazebo simulator">](https://ros-mobile-robots.com/diffbot_gazebo/) |
 
-| Remo | Gazebo Simulation | RViz |
-|:-------:|:-----------------:|:----:|
-|  [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/remo/remo_front_side.jpg" width="700">](https://youtu.be/IcYkQyzUqik) | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/remo/remo-gazebo.png" width="700">](https://github.com/fjp/diffbot) | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/remo/camera_types/oak-d.png?raw=true" width="700">](https://github.com/ros-mobile-robots/diffbot) |
+- **DiffBot:** built on the acrylic chassis of a robot kit, with a Grove I2C Motor Driver.
+- **Remo:** a 3D printed, modular frame with mounts for several cameras and single board computers, with an Adafruit DC Motor + Stepper FeatherWing as its motor driver. Its model is in [`remo_description`](https://github.com/ros-mobile-robots/remo_description), which this repository uses.
 
-It provides mounts for different camera modules, such as Raspi Cam v2, OAK-1, OAK-D and you can even design your own if you like. There is also support for different single board computers (Raspberry Pi and Nvidia Jetson Nano) through two changable decks. You are agin free to create your own.
+The pictured robots use a Raspberry Pi 4 B, a Teensy microcontroller, two DG01D-E gear motors with encoders, a SLAMTEC RPLidar A2M8 laser scanner and a Bosch BNO055 inertial measurement unit (IMU). [Hardware](https://ros-mobile-robots.com/hardware/) describes the robots.
+
+**[Parts and where to buy them](https://ros-mobile-robots.com/components/)**: the bill of materials (BOM) on ros-mobile-robots.com, with the alternatives.
 
 ## Demonstration
 
-### SLAM and Navigation
+Simultaneous localization and mapping (SLAM) and navigation, on the real robot and in the Gazebo simulator:
 
-| Real robot | Gazebo Simulation  | 
-|:-------:|:-----------------:|
-|  [<img src="https://img.youtube.com/vi/IcYkQyzUqik/hqdefault.jpg" width="250">](https://youtu.be/IcYkQyzUqik) | [<img src="https://img.youtube.com/vi/gLlo5V-BZu0/hqdefault.jpg" width="250">](https://youtu.be/gLlo5V-BZu0) [<img src="https://img.youtube.com/vi/2SwFTrJ1Ofg/hqdefault.jpg" width="250">](https://youtu.be/2SwFTrJ1Ofg) |
+| Real robot: SLAM and navigation | Gazebo: SLAM | Gazebo: navigation |
+|:-------------------------------:|:------------:|:------------------:|
+| [<img src="https://img.youtube.com/vi/IcYkQyzUqik/hqdefault.jpg" width="250" alt="Video: mapping and navigating with the real robot">](https://youtu.be/IcYkQyzUqik) | [<img src="https://img.youtube.com/vi/gLlo5V-BZu0/hqdefault.jpg" width="250" alt="Video: mapping in Gazebo">](https://youtu.be/gLlo5V-BZu0) | [<img src="https://img.youtube.com/vi/2SwFTrJ1Ofg/hqdefault.jpg" width="250" alt="Video: navigation in Gazebo">](https://youtu.be/2SwFTrJ1Ofg) |
 
-## :package: Package Overview
+## Build
 
-- [`diffbot_base`](./diffbot_base): ROS Control hardware interface including [`controller_manager`](http://wiki.ros.org/controller_manager) control loop for the real robot. It talks to the Teensy microcontroller, whose firmware is in [`diffbot_firmware`](./diffbot_firmware).
-- [`diffbot_bringup`](./diffbot_bringup): Launch files to bring up the hardware drivers (camera, lidar, imu, ultrasonic, ...) for the real DiffBot robot.
-- [`diffbot_control`](./diffbot_control): Configurations for the [`diff_drive_controller`](http://wiki.ros.org/diff_drive_controller) of ROS Control used in Gazebo simulation and the real robot.
-- [`diffbot_description`](./diffbot_description): URDF description of DiffBot including its sensors.
-- [`diffbot_gazebo`](./diffbot_gazebo): Simulation specific launch and configuration files for DiffBot.
-- [`diffbot_gazebo_plugins`](./diffbot_gazebo_plugins): Gazebo plugins for the simulation: the simulated IMU's plugin, a copy of the one in [`gazebo_plugins`](http://wiki.ros.org/gazebo_plugins) that doesn't run ROS callbacks in Gazebo's physics thread.
-- [`diffbot_msgs`](./diffbot_msgs): Message definitions specific to DiffBot, for example the message for encoder data.
-- [`diffbot_navigation`](./diffbot_navigation): Navigation based on [`move_base` package](http://wiki.ros.org/move_base); launch and configuration files.
-- [`diffbot_slam`](./diffbot_slam): Simultaneous localization and mapping using different implementations (e.g., [gmapping](http://wiki.ros.org/gmapping)) to create a map of the environment
+The quickest way is the dev container, a Docker image with ROS Noetic, the Gazebo simulator and everything the packages need. It works on Linux and on Windows with WSL 2. [Getting Started](https://ros-mobile-robots.com/getting-started/) takes you from a new PC to the simulated robot, and then to the real one.
 
-## Installation
+Clone the repository, then open it in the container:
 
-The packages are written for and tested with [ROS 1 Noetic](http://wiki.ros.org/noetic) on [Ubuntu 20.04 Focal Fossa](https://releases.ubuntu.com/20.04/).
-For the real robot [Ubuntu Mate 20.04](https://ubuntu-mate.org/download/arm64/focal/) for arm64 is installed on the [Raspberry Pi 4 B](https://www.raspberrypi.org/products/raspberry-pi-4-model-b/) with 4GB. The communication between the mobile robot and the work pc is done by configuring the [ROS Network](http://wiki.ros.org/ROS/NetworkSetup), see also the [documentation](./docs/ros-network-setup.md).
+```console
+git clone https://github.com/ros-mobile-robots/diffbot.git
+cd diffbot
+```
 
-### Development Container
-
-The quickest way to a working setup on a development PC is the dev container in [`.devcontainer/noetic`](./.devcontainer/noetic): a Docker image with ROS Noetic, Gazebo 11 and everything the DiffBot packages need. It works on Linux and on Windows with WSL 2, and CI builds the same image.
-
-The full guide is on the documentation site: [Use the Dev Container](https://ros-mobile-robots.com/development/dev-container/) (setup on Linux and Windows, usage, updating, troubleshooting) and [How the Dev Container Works](https://ros-mobile-robots.com/development/dev-container-internals/).
-
-- **VS Code:** install the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers), open your clone of this repository and choose **Reopen in Container**.
+- **VS Code:** with the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers), open the folder and choose **Reopen in Container**.
 - **Command line:** with the [Dev Container CLI](https://github.com/devcontainers/cli):
 
   ```console
@@ -59,349 +48,175 @@ The full guide is on the documentation site: [Use the Dev Container](https://ros
   devcontainer exec --workspace-folder . --config .devcontainer/noetic/devcontainer.json bash
   ```
 
-Creating the container clones `rplidar_ros` and `remo_description`, installs missing dependencies with rosdep and builds the workspace in `~/catkin_ws`. Your clone of this repository is mounted at `~/catkin_ws/src/diffbot`, so edits on the host show up in the container. The container uses the host network to reach the robot.
-
-RViz and Gazebo open on the host's display. On Windows, WSLg needs no setup. On a native Linux desktop (X11 or Wayland with Xwayland), install `xauth` on the host (`sudo apt install xauth`): before the container starts, [`host-x11.sh`](./.devcontainer/noetic/host-x11.sh) copies your display's X11 cookie to `.devcontainer/noetic/.x11/` (ignored by Git), where the container reads it. So `xhost +` isn't needed.
-
-Plain Docker works too. The image's user has UID 1000; with another UID, use the dev container, which adapts it.
+Creating the container clones the other repositories, installs the dependencies with rosdep and builds the workspace `~/catkin_ws`. Your clone is mounted at `~/catkin_ws/src/diffbot`. After a change, build again in the container:
 
 ```console
-docker build -f .devcontainer/noetic/Dockerfile -t diffbot:noetic .
-bash .devcontainer/noetic/host-x11.sh
-docker run -it --rm --net=host -v /tmp/.X11-unix:/tmp/.X11-unix -e DISPLAY \
-  -e XAUTHORITY=/home/ros/catkin_ws/src/diffbot/.devcontainer/noetic/.x11/xauth \
-  -v "$PWD":/home/ros/catkin_ws/src/diffbot diffbot:noetic \
-  bash -c "bash src/diffbot/.devcontainer/noetic/setup.sh && bash"
+cd ~/catkin_ws
+catkin build
 ```
 
-To set up a workspace without Docker, for example on the robot's Raspberry Pi, follow the steps below.
+[Use the Dev Container](https://ros-mobile-robots.com/development/dev-container/) explains the container, its display access and its updates.
 
-### Dependencies
+<details>
+<summary><b>Without Docker, in a catkin workspace of your own</b></summary>
 
-The required Ubuntu packages are listed in software package sections found in the [documentation](https://ros-mobile-robots.com/packages/packages-setup/#obtain-system-dependencies). Other ROS catkin packages such as [`rplidar_ros`](https://github.com/Slamtec/rplidar_ros) need to be cloned into the catkin workspace.
-
-For an automated and simplified dependency installation process install the [`vcstool`](https://github.com/dirk-thomas/vcstool), which is used in the next steps.
+You need Ubuntu 20.04 with ROS Noetic Desktop-Full, the package `ros-noetic-desktop-full` with Gazebo and RViz, as ROS's [installation guide](https://wiki.ros.org/noetic/Installation/Ubuntu) installs it, and these tools:
 
 ```console
-sudo apt install python3-vcstool
+sudo apt install python3-catkin-tools python3-vcstool python3-rosdep
+sudo rosdep init   # once per computer
+rosdep update --rosdistro noetic
+source /opt/ros/noetic/setup.bash
 ```
 
-### :hammer: How to Build
+Then make the workspace, import the other repositories listed in [`diffbot_dev.repos`](./diffbot_dev.repos), install the dependencies and build:
 
-To build the packages in this repository including the Remo robot follow these steps:
+```console
+mkdir -p ~/catkin_ws/src && cd ~/catkin_ws/src
+git clone https://github.com/ros-mobile-robots/diffbot.git
+cd ~/catkin_ws
+vcs import < src/diffbot/diffbot_dev.repos
+rosdep install --from-paths src --ignore-src --rosdistro noetic -y
+catkin build
+source devel/setup.bash
+```
 
-1. `cd` into an existing ROS Noetic [catkin workspace](http://wiki.ros.org/catkin/Tutorials/create_a_workspace) or create a new one:
-   ```console
-   mkdir -p catkin_ws/src
-   ```
+A robot's Raspberry Pi gets its workspace as [Navigating and mapping on the real robot](#navigating-and-mapping-on-the-real-robot) describes. [Packages Setup](https://ros-mobile-robots.com/packages/packages-setup/) explains each step.
 
-2. Clone this repository in the `src` folder of your ROS Noetic catkin workspace:
+</details>
 
-   ```console
-   cd catkin_ws/src
-   ```
+## Run
 
-   ```console
-   git clone https://github.com/fjp/diffbot.git
-   ```
-   
-3. Execute the `vcs import` command from the root of the catkin workspace and pipe in the `diffbot_dev.repos` or `remo_robot.repos` YAML file, depending on where you execute the command, either the development PC or the SBC of Remo to clone the listed dependencies. Run the following command only on your development machine:
+### In the simulation
 
-   ```
-   vcs import < src/diffbot/diffbot_dev.repos
-   ```
+Run one activity at a time: stop it with Ctrl+C in each of its terminals before you start the next one. Each terminal is a terminal of the dev container, or one where your own workspace is sourced. RViz, the 3D viewer of ROS, and Gazebo open on your PC's display. The three launch files that start Gazebo start DiffBot. Add `model:=remo` to them for Remo.
 
-   Run the next command on Remo robot's SBC:
+- **Drive the robot:** start [`diffbot_control`](https://ros-mobile-robots.com/diffbot_control/)'s launch file. It opens Gazebo, RViz and a window with steering sliders. Move the sliders, and the robot drives in Gazebo.
 
-   ```
-   vcs import < src/diffbot/remo_robot.repos
-   ```
-   
-4. Install the requried binary dependencies of all packages in the catkin workspace using the following [`rosdep` command](http://wiki.ros.org/rosdep#Install_dependency_of_all_packages_in_the_workspace):
+  ```console
+  roslaunch diffbot_control diffbot.launch
+  ```
 
-   ```
-   rosdep install --from-paths src --ignore-src -r -y
-   ```
+- **Navigate on a saved map:** the launch file of [`diffbot_navigation`](https://ros-mobile-robots.com/diffbot_navigation/) starts its own Gazebo with the world `db_world` and its map. In RViz, click **2D Nav Goal** and then a place on the map.
 
-5. After installing the required dependencies build the catkin workspace, either with [`catkin_make`](http://wiki.ros.org/catkin/commands/catkin_make):
+  ```console
+  roslaunch diffbot_navigation diffbot.launch
+  ```
 
-   ```console
-   catkin_ws$ catkin_make
-   ```
-   or using [catkin-tools](https://catkin-tools.readthedocs.io/en/latest/):
+- **Map a world:** start Gazebo with [`diffbot_gazebo`](https://ros-mobile-robots.com/diffbot_gazebo/) in one terminal and the mapping of [`diffbot_slam`](https://ros-mobile-robots.com/diffbot_slam/) in a second one, and leave both running. Drive with the steering sliders until the map is complete, then save it from a third terminal.
 
-   ```console
-   catkin_ws$ catkin build
-   ```
-   
-6. Finally, source the newly built packages with the `devel/setup.*` script, depending on your used shell:
+  ```console
+  roslaunch diffbot_gazebo diffbot.launch
+  roslaunch diffbot_slam diffbot_slam.launch slam_method:=gmapping
+  rosrun map_server map_saver -f ~/map
+  ```
 
-   For bash use:
+The three launch files that start Gazebo take another world with `world_name`, for example `world_name:='$(find diffbot_gazebo)/worlds/turtlebot3_world.world'`. That world needs the `turtlebot3_world` model in `~/.gazebo/models/`, and navigation in it needs its map as `map_file` too. The page of `diffbot_gazebo` describes the worlds.
+
+### Navigating and mapping on the real robot
+
+The commands are for Remo. The firmware drives Remo's Adafruit FeatherWing. DiffBot's Grove I2C Motor Driver has no motor controller in the firmware, so DiffBot doesn't drive with this software yet.
+
+1. **Set up the Raspberry Pi:** in one of two ways.
+   - **Natively, on Ubuntu MATE 20.04:** [`raspi-setup.sh`](./raspi-setup.sh) installs ROS Noetic and builds the workspace with [`remo_robot.repos`](./remo_robot.repos), as [ROS Setup](https://ros-mobile-robots.com/processing_units/ros-setup/) describes. The script sets up Remo only. The robot's user also needs access to the Teensy and the lidar, as [USB Devices](https://ros-mobile-robots.com/processing_units/hardware-interfaces/#usb-devices) shows.
+   - **In the robot container, on Ubuntu Server 24.04:** [Robot Container](https://ros-mobile-robots.com/processing_units/robot-container/) sets up the Pi. Its settings file `.env` selects the robot with `ROBOT_MODEL=remo`, starts the lidar with `COMPOSE_PROFILES=lidar` and names the PC's ROS master with `ROS_MASTER_URI`. CI builds and tests the image without hardware. It hasn't driven a robot yet.
+2. **Flash the Teensy:** with the firmware, as [`diffbot_firmware`](./diffbot_firmware/README.md) describes.
+3. **Connect the PC and the robot:** the PC runs the ROS master, and the robot uses it ([ROS Network Setup](https://ros-mobile-robots.com/processing_units/ros-network-setup/)). Start it on the PC first and keep it running. With the dev container, run it and the commands of steps 5 and 6 in terminals of that same container, so that navigation can read the map files that step 5 saves.
 
    ```console
-   catkin_ws$ source devel/setup.bash
+   roscore
    ```
 
-   For zsh use:
+4. **Start the robot:** the serial link to the Teensy, the hardware interface and the lidar ([Hardware Bringup](https://ros-mobile-robots.com/diffbot_bringup/)). With the robot container, run Docker Compose on the Pi as [Start, Check and Stop](https://ros-mobile-robots.com/processing_units/robot-container/usage/) shows. On a native Pi, run:
 
    ```console
-   catkin_ws$ source devel/setup.zsh
+   roslaunch diffbot_bringup bringup_with_laser.launch model:=remo
    ```
 
-## Usage
-
-The following sections describe how to run the robot simulation and how to make use of the real hardware using the available package launch files.
-
-### Gazebo Simulation with ROS Control
-
-Control the robot inside Gazebo and view what it sees in RViz using the following launch file:
-
-```console
-roslaunch diffbot_control diffbot.launch
-```
-
-This will launch the default diffbot world `db_world.world`.
-
-To run the [turtlebot3_world](https://github.com/ROBOTIS-GIT/turtlebot3_simulations/tree/master/turtlebot3_gazebo/models/turtlebot3_world) 
-make sure to download it to your `~/.gazebo/models/` folder, because the `turtlebot3_world.world` file references the `turtlebot3_world` model.
-After that you can run it with the following command:
-
-```console
-roslaunch diffbot_control diffbot.launch world_name:='$(find diffbot_gazebo)/worlds/turtlebot3_world.world'
-```
-
-| `db_world.world` | `turtlebot3_world.world` | 
-|:-------------------------------------:|:--------------------------------:|
-| ![corridor-world](https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/control/diffbot_world_control.png) | ![turtlebot3-world](https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/control/diffbot-turtlebot3-world.png) |
-
-#### Navigation
-
-To navigate the robot in the Gazebo simulator in `db_world.world` run the command:
-
-```console
-roslaunch diffbot_navigation diffbot.launch
-```
-
-This uses a previously mapped map of `db_world.world` (found in [`diffbot_navigation/maps`](./diffbot_navigation/maps/)) that is served by
-the [`map_server`](http://wiki.ros.org/map_server). With this you can use the [2D Nav Goal in RViz](http://wiki.ros.org/navigation/Tutorials/Using%20rviz%20with%20the%20Navigation%20Stack#A2D_Nav_Goal) directly to let the robot drive autonomously in the `db_world.world`.
-
-[![DiffBot navigation](https://github.com/ros-mobile-robots/ros-mobile-robots.github.io/raw/main/docs/resources/navigation/db_world-nav.gif)](https://youtu.be/2SwFTrJ1Ofg)
-
-To run the `turtlebot3_world.world` (or your own stored world and map) use the same `diffbot_navigation/launch/diffbot.launch` file but change
-the `world_name` and `map_file` arguments to your desired world and map yaml files:
-
-```console
-roslaunch diffbot_navigation diffbot.launch world_name:='$(find diffbot_gazebo)/worlds/turtlebot3_world.world' map_file:='$(find diffbot_navigation)/maps/map.yaml'
-```
-
-[![DiffBot navigation](https://github.com/ros-mobile-robots/ros-mobile-robots.github.io/raw/main/docs/resources/navigation/diffbot-navigation-gazebo-turtlebot3-world-small.gif)](https://youtu.be/2SwFTrJ1Ofg)
-
-#### SLAM
-
-To map a new simulated environment using slam gmapping, first run
-
-```console
-roslaunch diffbot_gazebo diffbot.launch world_name:='$(find diffbot_gazebo)/worlds/turtlebot3_world.world'
-```
-
-and in a second terminal execute
-
-```console
-roslaunch diffbot_slam diffbot_slam.launch slam_method:=gmapping
-```
-
-Then explore the world with the [`teleop_twist_keyboard`](http://wiki.ros.org/teleop_twist_keyboard) or with the already launched [`rqt_robot_steering`](https://wiki.ros.org/rqt_robot_steering) GUI plugin:
-
-[![DiffBot slam](https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/slam/diffbot-slam.gif)](https://youtu.be/gLlo5V-BZu0)
-
-When you finished exploring the new world, use the [`map_saver`](http://wiki.ros.org/map_server#map_saver) node from the [`map_server`](http://wiki.ros.org/map_server) package to store the mapped enviornment:
-
-```console
-rosrun map_server map_saver -f ~/map
-```
-
-
-### RViz
-
-View just the `diffbot_description` in RViz.
-
-```console
-roslaunch diffbot_description view_diffbot.launch
-```
-![DiffBot RViz](https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/rviz_diffbot_meshes.png)
-
-
-### Navigating and Mapping on the real Robot
-
-The following video shows how to map a new environment and navigate in it
-
-[<img src="https://img.youtube.com/vi/IcYkQyzUqik/hqdefault.jpg" width="250">](https://youtu.be/IcYkQyzUqik)
-
-Start by setting up the ROS Network, by making the development PC the rosmaster (set the `ROS_MASTER_URI` environment variable accordingly, see [ROS Network Setup](https://ros-mobile-robots.com/processing_units/ros-network-setup/) for more details), 
-Then follow the steps listed below to run the real Diffbot or Remo robot hardware:
-
-1. First, brinup the robot hardware including its laser with the following launch file from the [`diffbot_bringup`](./diffbot_bringup) package.
-Make sure to run this on the real robot (e.g. connect to it via `ssh`):
-
-   ```console
-   roslaunch diffbot_bringup bringup_with_laser.launch
-   ```
-
-2. Then, in a new terminal on your remote/work development machine (not the single board computer) run the slam gmapping with the same command as in the simulation:
+5. **Map the room:** on the PC. The mapping opens RViz. Drive the robot with the keyboard in a second PC terminal, then save the map in a third one, and stop the mapping with Ctrl+C:
 
    ```console
    roslaunch diffbot_slam diffbot_slam.launch slam_method:=gmapping
+   roslaunch diffbot_bringup keyboard_teleop.launch
+   rosrun map_server map_saver -f ~/map
    ```
 
-   As you can see in the video, this should open up RViz and the [`rqt_robot_steering`](http://wiki.ros.org/rqt_robot_steering) plugin.
-
-3. Next, steer the robot around manually either using the `keyboard_teleop` node or using the `rqt_robot_steering` node 
-and save the map with the following command when you are done exploring:
+6. **Navigate on the map:** on the PC. In RViz, first set the robot's position with **2D Pose Estimate**, then send a goal with **2D Nav Goal**.
 
    ```console
-   rosrun map_server map_saver -f office
+   roslaunch diffbot_navigation diffbot_hw.launch model:=remo map_file:="$HOME/map.yaml"
    ```
 
-After the mapping process it is possible to use the created map for navigation, after running the following launch files:
+The `model` argument selects the robot's wheel geometry and its footprint for navigation, so it must name the robot on the Pi and on the PC.
 
-1. On the single board computer (e.g. Raspberry Pi) make sure that the following is launched:
+## Test
 
-   ```console
-   roslaunch diffbot_bringup bringup_with_laser.launch
-   ```
+In the dev container, build the workspace and run all tests of the catkin packages, as CI's Dev container workflow does:
 
-2. Then on the work/remote development machine run the `diffbot_hw.lauch` from the `diffbot_navigation` package:
+```console
+cd ~/catkin_ws
+catkin build --catkin-make-args run_tests
+catkin_test_results build
+```
 
-   ```console
-   roslaunch diffbot_navigation diffbot_hw.lauch
-   ```
+The firmware's unit tests run on your PC in the firmware container, from the root of your clone:
 
-   Among other essential navigation and map server nodes, this will also launch an instance of RViz on your work pc where you can use its tools to: 
+```console
+.docker/firmware/run.sh pio test -e native -e native_googletest
+```
 
-   1. Localize the robot with the "2D Pose Estimate" tool (green arrow) in RViz
-   2. Use the "2D Nav Goal" tool in RViz (red arrow) to send goals to the robot
+- [Testing and CI](https://ros-mobile-robots.com/development/ci/) lists what each workflow checks on a pull request.
+- [Simulation Test](https://ros-mobile-robots.com/development/simulation-test/) drives both robots in Gazebo and checks where they went.
+- [Firmware Unit Tests](https://ros-mobile-robots.com/development/firmware-unit-tests/) shows how to run one test and how to write a new one.
 
-## :construction: Future Work
+## Packages and development tools
 
-Contributions to these tasks are welcome, see also the [contribution section](./README.md#contributions) below.
+| Folder | What it holds | Documentation |
+|:-------|:--------------|:--------------|
+| [`diffbot_base`](./diffbot_base) | The ros_control hardware interface for the real robots, with the `controller_manager` control loop. It talks to the Teensy | [Base Hardware Interface](https://ros-mobile-robots.com/packages/diffbot_base/) |
+| [`diffbot_bringup`](./diffbot_bringup) | Launch files for the real robot: [`minimal.launch`](./diffbot_bringup/launch/minimal.launch) starts the serial link to the Teensy and the hardware interface, `bringup_with_laser.launch` adds the transforms of the robot model and the lidar driver, and `rpicamera.launch` starts the camera | [Hardware Bringup](https://ros-mobile-robots.com/diffbot_bringup/), [which launch file starts what](https://ros-mobile-robots.com/packages/imu/robot_localization/#which-launch-file-starts-what) |
+| [`diffbot_control`](./diffbot_control) | The settings of [`diff_drive_controller`](https://ros-mobile-robots.com/diffbot_control/) for simulation and the real robots. An optional extended Kalman filter (EKF) of [`robot_localization`](https://ros-mobile-robots.com/packages/imu/robot_localization/) fuses the wheel odometry with the IMU's yaw rate. It is off by default | [Control](https://ros-mobile-robots.com/diffbot_control/), [Localization](https://ros-mobile-robots.com/packages/imu/robot_localization/) |
+| [`diffbot_description`](./diffbot_description) | DiffBot's model in the Unified Robot Description Format (URDF), with its sensors | [Robot Description](https://ros-mobile-robots.com/robot-description/) |
+| [`diffbot_gazebo`](./diffbot_gazebo) | Launch files, worlds and the simulation test for Gazebo | [Gazebo Package](https://ros-mobile-robots.com/diffbot_gazebo/) |
+| [`diffbot_gazebo_plugins`](./diffbot_gazebo_plugins) | The simulated IMU's Gazebo plugin | [The Robots' Own IMU Plugin](https://ros-mobile-robots.com/packages/imu/simulation/plugin/) |
+| [`diffbot_msgs`](./diffbot_msgs) | Message definitions of the robots, for example for the encoders | [Messages](https://ros-mobile-robots.com/diffbot_msgs/) |
+| [`diffbot_navigation`](./diffbot_navigation) | Navigation with `move_base` and `amcl`, with maps | [Navigation](https://ros-mobile-robots.com/diffbot_navigation/) |
+| [`diffbot_mbf`](./diffbot_mbf) | Navigation with Move Base Flex | [Move Base Flex](https://ros-mobile-robots.com/diffbot_mbf/) |
+| [`diffbot_slam`](./diffbot_slam) | Mapping with several SLAM methods, such as gmapping | [SLAM](https://ros-mobile-robots.com/diffbot_slam/) |
+| [`diffbot_robot`](./diffbot_robot) | A metapackage that depends on the base, bringup, control, description, Gazebo and navigation packages | [Robot Package](https://ros-mobile-robots.com/diffbot_robot/) |
+| [`diffbot_firmware`](./diffbot_firmware) | The Teensy's firmware: motors, encoders, IMU and the link to ROS. A PlatformIO project, not a catkin package. Its [README](./diffbot_firmware/README.md) lists the parts of the code | [Microcontroller](https://ros-mobile-robots.com/processing_units/teensy-mcu/) |
+| [`.devcontainer/noetic`](./.devcontainer/noetic) | The dev container for your PC | [Use the Dev Container](https://ros-mobile-robots.com/development/dev-container/) |
+| [`.docker/robot`](./.docker/robot) | The robot container for the Raspberry Pi | [Robot Container](https://ros-mobile-robots.com/processing_units/robot-container/) |
+| [`.docker/firmware`](./.docker/firmware) | The container that builds and tests the firmware | [Firmware Container](https://ros-mobile-robots.com/development/firmware-container/) |
+| [`diffbot_dev.repos`](./diffbot_dev.repos), [`remo_robot.repos`](./remo_robot.repos), [`diffbot_robot.repos`](./diffbot_robot.repos) | The other repositories that a workspace needs, on the PC, on Remo and on DiffBot, for `vcs import` | [Packages Setup](https://ros-mobile-robots.com/packages/packages-setup/) |
 
-### ROS 2
+## ROS 2 and what comes next
 
-- Migrate from ROS 1 to ROS 2
+ROS Noetic reached its end of life on 31 May 2025. The port to ROS 2 and the other planned work are on the [DiffBot & Remo roadmap](https://github.com/orgs/ros-mobile-robots/projects/3) and in the [issues](https://github.com/ros-mobile-robots/diffbot/issues).
 
-### Drivers, Odometry and Hardware Interface
+## Contributing
 
-- Add `diffbot_driver` package for ultrasonic ranger, imu and motor driver node code.
-- Make use of the imu odometry data to improve the encoder odometry using a Kalman filter, such as [`robot_localization`](https://github.com/cra-ros-pkg/robot_localization) (or the less active [`robot_pose_ekf`](http://wiki.ros.org/robot_pose_ekf)).
-- The current implementation of the ROS Control `hardware_interface::RobotHW` uses a high level PID controller. This is working but also
-test a low level PID on the Teensy 3.2 mcu using the [Arduino library of the Grove i2c motor driver](https://github.com/Seeed-Studio/Grove_I2C_Motor_Driver_v1_3). -> This is partly implemented (see [`diffbot_firmware`](./diffbot_firmware))
-Also replace `Wire.h` with the improved [`i2c_t3`](https://github.com/nox771/i2c_t3) library.
+Contributions are welcome: issues, pull requests that correct or add documentation, fixes and new features. [`CONTRIBUTING.md`](./CONTRIBUTING.md) describes the workflow and the checks, and [Contributing](https://ros-mobile-robots.com/development/) on ros-mobile-robots.com explains the development tools.
 
-### Navigation
+## Acknowledgment
 
-- Test different global and local planners and add documentation
-- Add `diffbot_mbf` package using [`move_base_flex`](http://wiki.ros.org/move_base_flex), the improved version of [`move_base`](http://wiki.ros.org/move_base).
-
-### Perception
-
-To enable object detection or semantic segmentation with the RPi Camera the Raspberry Pi 4 B will be upated with a Google Coral USB Accelerator.
-Possible useful packages:
-
-- [MSeg](https://github.com/mseg-dataset/mseg-semantic)
-
-![Mseg Example](https://user-images.githubusercontent.com/62491525/83895683-094caa00-a721-11ea-8905-2183df60bc4f.gif)
-
-### Teleoperation
-
-- Use the generic [`teleop_twist_keyboard`](http://wiki.ros.org/teleop_twist_keyboard) and/or [`teleop_twist_joy`](http://wiki.ros.org/teleop_twist_joy) package to drive the real robot and in simulation.
-- Playstation controller
-
-### Tooling
-
-- Use [clang format](https://clang.llvm.org/docs/ClangFormat.html) together with [`.clang-format`](https://github.com/PickNikRobotics/roscpp_code_format) file for `roscpp` to comply with [ROS C++ Style Guidelines](http://wiki.ros.org/CppStyleGuide)
-
-
-## Part List Diffbot
-
-| SBC RPi 4B | MCU Teensy 3.2 | IMU Bosch |
-|:-------:|:-----------------:|:----:|
-|  [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/diffbot/sbc-rpi-4b.png" width="700">](https://ros-mobile-robots.com/) | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/diffbot/mcu-teensy32.png" width="700">](https://github.com/ros-mobile-robots/diffbot) | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/diffbot/imu.png" width="700">](https://github.com/ros-mobile-robots/diffbot) |
-
-| Part                    | Store |
-|:------------------------|:---------------------------------------------------------------------------:|
-| Raspberry Pi 4 B (4 Gb) | [Amazon.com](https://www.amazon.com/dp/B07TD42S27?tag=fjp033-20), [Amazon.de](https://amzn.to/2IchIAc) |
-| SanDisk 64 GB SD Card Class 10 | [Amazon.com](https://www.amazon.com/dp/B073JYVKNX?tag=fjp033-20), [Amazon.de](https://amzn.to/3dcFmYE) |
-|Robot Smart Chassis Kit  | [Amazon.com](https://www.amazon.com/dp/B07DNYQ3PX?tag=fjp033-20), [Amazon.de](https://amzn.to/2Gy3CJ4) |
-| SLAMTEC RPLidar A2M8 (12 m) | [Amazon.com](https://www.amazon.com/dp/B07VPNHPQQ?tag=fjp033-20), [Amazon.de](https://amzn.to/30MyImR) |
-| Grove Ultrasonic Ranger | [Amazon.com](https://www.amazon.com/dp/B01BKA4GNA?tag=fjp033-20), [Amazon.de](https://amzn.to/34GZmyC) |
-| Raspi Camera Module V2, 8 MP, 1080p | [Amazon.com](https://www.amazon.com/dp/B01ER2SKFS?tag=fjp033-20), [Amazon.de](https://amzn.to/2FdVDQF) |
-| Grove Motor Driver | [seeedstudio.com](https://www.seeedstudio.com/Grove-I2C-Motor-Driver-with-L298.html), [Amazon.de](https://amzn.to/36M8O6M) |
-| I2C Hub | [seeedstudio.com](https://www.seeedstudio.com/Grove-I2C-Hub.html), [Amazon.de](https://amzn.to/34CGEbz) |
-| Teensy 4.0 or 3.2 | [PJRC Teensy 4.0](https://www.pjrc.com/store/teensy40.html), [PJRC Teensy 3.2](https://www.pjrc.com/store/teensy32.html) |
-| Hobby Motor with Encoder - Metal Gear (DG01D-E) | [Sparkfun](https://www.sparkfun.com/products/16413) |
-
-## Part List Remo
-
-| Part                    | Store |
-|:------------------------|:---------------------------------------------------------------------------:|
-| Raspberry Pi 4 B (4 Gb) | [Amazon.com](https://www.amazon.com/dp/B07TD42S27?tag=fjp033-20), [Amazon.de](https://amzn.to/2IchIAc) |
-| SanDisk 64 GB SD Card Class 10 | [Amazon.com](https://www.amazon.com/dp/B073JYVKNX?tag=fjp033-20), [Amazon.de](https://amzn.to/3dcFmYE) |
-| Remo Base  | 3D printable, see [`remo_description`](https://github.com/ros-mobile-robots/remo_description) |
-| SLAMTEC RPLidar A2M8 (12 m) | [Amazon.com](https://www.amazon.com/dp/B07VPNHPQQ?tag=fjp033-20), [Amazon.de](https://amzn.to/30MyImR) |
-| Raspi Camera Module V2, 8 MP, 1080p | [Amazon.com](https://www.amazon.com/dp/B01ER2SKFS?tag=fjp033-20), [Amazon.de](https://amzn.to/2FdVDQF) |
-| Adafruit DC Motor (+ Stepper) FeatherWing  | [adafruit.com](https://www.adafruit.com/product/2927), [Amazon.de](https://amzn.to/3km5KF3) |
-| Teensy 4.0 or 3.2 | [PJRC Teensy 4.0](https://www.pjrc.com/store/teensy40.html), [PJRC Teensy 3.2](https://www.pjrc.com/store/teensy32.html) |
-| Hobby Motor with Encoder - Metal Gear (DG01D-E) | [Sparkfun](https://www.sparkfun.com/products/16413) |
-| Powerbank (e.g 15000 mAh) | [Amazon.de](https://amzn.to/3kmkx2t) This Powerbank from Goobay is close to the maximum possible size LxWxH: 135.5x70x18 mm) |
-| Battery pack (for four or eight batteries) | [Amazon.de](https://amzn.to/3kiX8PH) |
-
-
-## Additional (Optional) Equipment
-
-| Part                                   | Store |
-|:---------------------------------------|:------------------------------------:|
-| PicoScope 3000 Series Oscilloscope 2CH | [Amazon.de](https://amzn.to/33I5tUb) |
-| VOLTCRAFT PPS-16005                    | [Amazon.de](https://amzn.to/3iKsI4a) |
-| 3D Printer for Remo's parts            | [Prusa](https://shop.prusa3d.com/en/17-3d-printers), [Ultimaker](https://ultimaker.com/), etc. or use a local print service or an online one such as [Sculpteo](https://www.sculpteo.com/) |
-
-## Hardware Architecture and Wiring
-
-<details>
-  <summary><b>DiffBot</b></summary>
-
-![Hardware Architecture and Wiring](https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/fritzing/diffbot_architecture.svg)
-
-</details>
-
-<details open>
-<summary><b>Remo</b></summary>
-
-![Hardware Architecture and Wiring](https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/fritzing/remo_architecture.svg)
-
-</details>
-
-## :handshake: Acknowledgment
-
-- [Louis Morandy-Rapiné](https://louisrapine.com/) for his great work on [REMO robot](https://github.com/ros-mobile-robots/remo_description) and designing it in [Fusion 360](https://www.autodesk.com/products/fusion-360/overview).
-- [Lentin Joseph](https://lentinjoseph.com/) and the participants of [ROS Developer Learning Path](https://robocademy.com/2020/06/25/enroll-in-robot-operating-system-learning-path-by-lentin-joseph/)
-- The configurable `diffbot_description` using yaml files (see [ROS Wiki on xacro](http://wiki.ros.org/xacro#YAML_support)) is part of [`mobile_robot_description`](https://github.com/pxalcantara/mobile_robot_description) from [@pxalcantara](https://github.com/pxalcantara).
-- Thanks to [@NestorDP](https://github.com/NestorDP) for help with the meshes (similar to [`littlebot`](https://github.com/NestorDP/littlebot)), see also [issue #1](https://github.com/fjp/diffbot/issues/1)
+- [Louis Morandy-Rapiné](https://louisrapine.com/) for his great work on the [Remo robot](https://github.com/ros-mobile-robots/remo_description) and designing it in [Fusion 360](https://www.autodesk.com/products/fusion-360/overview).
+- [Lentin Joseph](https://lentinjoseph.com/) and the participants of the [ROS Developer Learning Path](https://robocademy.com/2020/06/25/enroll-in-robot-operating-system-learning-path-by-lentin-joseph/).
+- The configurable `diffbot_description` with YAML files (see the [ROS Wiki on xacro](http://wiki.ros.org/xacro#YAML_support)) is part of [`mobile_robot_description`](https://github.com/pxalcantara/mobile_robot_description) from [@pxalcantara](https://github.com/pxalcantara).
+- Thanks to [@NestorDP](https://github.com/NestorDP) for help with the meshes (similar to [`littlebot`](https://github.com/NestorDP/littlebot)), see also [issue #1](https://github.com/ros-mobile-robots/diffbot/issues/1).
 - [`dfki-ric/mir_robot`](https://github.com/dfki-ric/mir_robot)
 - [`eborghi10/my_ROS_mobile_robot`](https://github.com/eborghi10/my_ROS_mobile_robot)
 - [`husky`](https://github.com/husky/husky)
 - [turtlebot3](https://github.com/ROBOTIS-GIT/turtlebot3)
 - [Linorobot](https://github.com/linorobot/linorobot)
 
+## License
 
-## :wrench: Contributing
+`diffbot` is licensed under the [BSD 3-Clause](./LICENSE) license. Some files carry their own terms:
 
-Your contributions are most welcome. These can be in the form of raising issues, creating PRs to correct or add documentation and of course solving existing issues or adding new features.
+- **The wheel meshes:** GrabCAD's terms apply, see [the notice next to `wheel.stl`](diffbot_description/meshes/components/wheel.LICENSE.md).
+- **`diffbot_gazebo_plugins`:** the Apache License 2.0, in [its own license file](diffbot_gazebo_plugins/LICENSE).
+- **The Cartographer files of `diffbot_slam`:** [`diffbot_lds_2d.lua`](diffbot_slam/config/diffbot_lds_2d.lua), [`diffbot_lds_2d_gazebo.lua`](diffbot_slam/config/diffbot_lds_2d_gazebo.lua) and [`diffbot_cartographer.launch`](diffbot_slam/launch/diffbot_cartographer.launch) carry the Apache License 2.0 notice of The Cartographer Authors.
 
-
-## :pencil: License
-
-`diffbot` is licenses under the [BSD 3-Clause](./LICENSE).
-The wheel meshes are the exception: GrabCAD's terms apply to them, see [the notice next to `wheel.stl`](diffbot_description/meshes/components/wheel.LICENSE.md).
 See also [open-source-license-acknowledgements-and-third-party-copyrights.md](open-source-license-acknowledgements-and-third-party-copyrights.md).
-The [documentation](https://ros-mobile-robots.com/) is licensed differently,
-visit its [license text](https://github.com/ros-mobile-robots/ros-mobile-robots.github.io#license) to learn more.
+The [documentation](https://ros-mobile-robots.com/) is licensed differently, see its [license text](https://github.com/ros-mobile-robots/ros-mobile-robots.github.io#license).
