@@ -17,7 +17,7 @@ ROS Noetic is past its end of life. It runs on a current PC in a Docker containe
 | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/diffbot/diffbot-front.png" width="300" alt="DiffBot from the front, with its RPLidar on the acrylic kit chassis">](https://fjp.at/projects/diffbot/) | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/remo/remo_front_side.jpg" width="300" alt="Remo with its 3D printed frame, RPLidar, Raspberry Pi and camera">](https://ros-mobile-robots.com/hardware/) | [<img src="https://raw.githubusercontent.com/ros-mobile-robots/ros-mobile-robots.github.io/main/docs/resources/remo/remo-gazebo.png" width="300" alt="Remo in the Gazebo simulator">](https://ros-mobile-robots.com/diffbot_gazebo/) |
 
 - **DiffBot:** built on the acrylic chassis of a robot kit, with a Grove I2C Motor Driver. The firmware has no motor controller for this driver yet, so DiffBot drives in the simulation only.
-- **Remo:** a 3D printed, modular frame with mounts for several cameras and single board computers, with an Adafruit DC Motor + Stepper FeatherWing as its motor driver. The firmware drives this motor driver, so Remo is the robot to build. Its robot description is in [`remo_description`](https://github.com/ros-mobile-robots/remo_description), which this repository uses. That repository has empty placeholders for the STL files, and [3D Printing](https://ros-mobile-robots.com/hardware_setup/3D_print/) says how to get the files.
+- **Remo:** a 3D printed, modular frame with mounts for several cameras and single board computers, with an Adafruit DC Motor + Stepper FeatherWing as its motor driver. The firmware drives this motor driver, so Remo is the robot to build. Its robot description is in [`remo_description`](https://github.com/ros-mobile-robots/remo_description), which this repository uses. That repository has empty placeholders for the printable 3D files (STL), and [3D Printing](https://ros-mobile-robots.com/hardware_setup/3D_print/) says how to get the files.
 
 The pictured robots use a Raspberry Pi 4 B, a Teensy microcontroller, two DG01D-E gear motors with encoders, a SLAMTEC RPLidar A2M8 laser scanner (lidar) and a Bosch BNO055 inertial measurement unit (IMU). [Hardware](https://ros-mobile-robots.com/hardware/) describes the robots and their wiring.
 
@@ -43,7 +43,7 @@ cd diffbot
 ```
 
 - **VS Code:** with the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers), open the folder and choose **Reopen in Container**.
-- **Command line:** with the [Dev Container CLI](https://github.com/devcontainers/cli). The second line opens a shell in the container. Run it again for each further terminal:
+- **Command line:** with the [Dev Container CLI](https://github.com/devcontainers/cli). The second line opens a shell in the container. For each further terminal, open a new terminal on the host and run that line again from the clone:
 
   ```console
   devcontainer up --workspace-folder . --config .devcontainer/noetic/devcontainer.json
@@ -62,7 +62,7 @@ catkin build
 <details>
 <summary><b>Without Docker, in a catkin workspace of your own</b></summary>
 
-You need Ubuntu 20.04 with ROS Noetic Desktop-Full, which brings Gazebo and RViz. ROS's [installation guide](https://wiki.ros.org/noetic/Installation/Ubuntu) installs it as the package `ros-noetic-desktop-full`. Then install these tools:
+You need Ubuntu 20.04 with ROS Noetic Desktop-Full, which brings Gazebo and RViz, ROS's 3D viewer. ROS's [installation guide](https://wiki.ros.org/noetic/Installation/Ubuntu) installs it as the package `ros-noetic-desktop-full`. Then install these tools:
 
 ```console
 sudo apt install python3-catkin-tools python3-vcstool python3-rosdep
@@ -105,17 +105,27 @@ Run one activity at a time: stop it with Ctrl+C in each of its terminals before 
   roslaunch diffbot_navigation diffbot.launch
   ```
 
-- **Map a world:** start Gazebo with [`diffbot_gazebo`](https://ros-mobile-robots.com/diffbot_gazebo/) in one terminal and the mapping of [`diffbot_slam`](https://ros-mobile-robots.com/diffbot_slam/) in a second one, and leave both running. Drive with the steering sliders until the map is complete, then save it from a third terminal.
+- **Map a world:** this takes three terminals. In the first, start Gazebo with [`diffbot_gazebo`](https://ros-mobile-robots.com/diffbot_gazebo/):
 
   ```console
-  roslaunch diffbot_gazebo diffbot.launch                            # terminal 1
-  roslaunch diffbot_slam diffbot_slam.launch slam_method:=gmapping   # terminal 2
-  rosrun map_server map_saver -f ~/map                               # terminal 3, when the map is complete
+  roslaunch diffbot_gazebo diffbot.launch
+  ```
+
+  In the second, start the mapping of [`diffbot_slam`](https://ros-mobile-robots.com/diffbot_slam/):
+
+  ```console
+  roslaunch diffbot_slam diffbot_slam.launch slam_method:=gmapping
+  ```
+
+  Leave both running, and drive with the steering sliders. When the map is complete, save it from the third terminal:
+
+  ```console
+  rosrun map_server map_saver -f ~/map
   ```
 
 The three `diffbot.launch` files above start Gazebo with DiffBot. Add `model:=remo` to them for Remo. Without the STL files, Remo has no meshes, the 3D shapes of its parts, in RViz and Gazebo. The [README of `remo_description`](https://github.com/ros-mobile-robots/remo_description#stl-mesh-files) says how to add them.
 
-The three files take another world with `world_name`, for example `world_name:='$(find diffbot_gazebo)/worlds/turtlebot3_world.world'`. That world needs the [`turtlebot3_world` model](https://github.com/ROBOTIS-GIT/turtlebot3_simulations/tree/master/turtlebot3_gazebo/models/turtlebot3_world) in `~/.gazebo/models/`. Navigation in it needs its map too: add `map_file:='$(find diffbot_navigation)/maps/map.yaml'`.
+The three files take another world with `world_name`, for example `world_name:='$(find diffbot_gazebo)/worlds/turtlebot3_world.world'`. That world needs the [`turtlebot3_world` model](https://github.com/ROBOTIS-GIT/turtlebot3_simulations/tree/master/turtlebot3_gazebo/models/turtlebot3_world) in `~/.gazebo/models/`. With the dev container, that folder is inside the container. Navigation in it needs its map too: add `map_file:='$(find diffbot_navigation)/maps/map.yaml'`.
 
 ### Navigating and mapping on the real robot
 
@@ -144,13 +154,25 @@ The commands are for Remo, because the firmware doesn't drive DiffBot's motor dr
    roslaunch diffbot_bringup bringup_with_laser.launch model:=remo
    ```
 
-5. **Map the room:** on the PC. The mapping opens RViz. Drive the robot with the keyboard in a second PC terminal, then save the map in a third one. After that, stop the mapping and the keyboard driving with Ctrl+C:
+5. **Map the room:** in three more terminals on the PC, so that the ROS master of step 3 keeps running. In the first, start the mapping, which opens RViz:
 
    ```console
-   roslaunch diffbot_slam diffbot_slam.launch slam_method:=gmapping   # PC, terminal 1
-   roslaunch diffbot_bringup keyboard_teleop.launch                   # PC, terminal 2
-   rosrun map_server map_saver -f ~/map                               # PC, terminal 3, when the map is complete
+   roslaunch diffbot_slam diffbot_slam.launch slam_method:=gmapping
    ```
+
+   In the second, start the keyboard driving, and drive the robot through the room:
+
+   ```console
+   roslaunch diffbot_bringup keyboard_teleop.launch
+   ```
+
+   When the map is complete, save it from the third terminal:
+
+   ```console
+   rosrun map_server map_saver -f ~/map
+   ```
+
+   Then stop the mapping and the keyboard driving with Ctrl+C.
 
 6. **Navigate on the map:** on the PC. In RViz, first set the robot's position with **2D Pose Estimate**, then send a goal with **2D Nav Goal**.
 
