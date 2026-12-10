@@ -129,6 +129,10 @@ The three files take another world with `world_name`, for example `world_name:='
 
 ### Navigating and mapping on the real robot
 
+The following video shows DiffBot mapping a new environment and navigating in it:
+
+[<img src="https://img.youtube.com/vi/IcYkQyzUqik/hqdefault.jpg" width="250" alt="Video: mapping and navigating with the real robot">](https://youtu.be/IcYkQyzUqik)
+
 The commands are for Remo, because the firmware doesn't drive DiffBot's motor driver yet. The steps assume an assembled Remo. [Hardware](https://ros-mobile-robots.com/hardware/) leads through 3D printing, the electronics and the assembly.
 
 1. **Set up the Raspberry Pi:** in one of two ways.
