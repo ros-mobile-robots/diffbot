@@ -82,4 +82,4 @@ You don't need to say whether you used AI.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under this repository's [BSD 3-Clause License](LICENSE). Some files carry their own terms, as the README's [License](README.md#license) section lists. For the wheel meshes `diffbot_description/meshes/components/wheel.stl`, `diffbot_description/meshes/diffbot/wheel_rim.stl` and `wheel_tire.stl`: GrabCAD's terms apply to them and to changes of them ([the notice next to `wheel.stl`](diffbot_description/meshes/components/wheel.LICENSE.md)).
+By contributing, you agree that your contributions are licensed under this repository's [BSD 3-Clause License](LICENSE). Some files carry their own terms, which the README's [License](README.md#license) section lists. GrabCAD's terms apply to the wheel meshes `diffbot_description/meshes/components/wheel.stl`, `diffbot_description/meshes/diffbot/wheel_rim.stl` and `wheel_tire.stl` and to changes of them, see [the notice next to `wheel.stl`](diffbot_description/meshes/components/wheel.LICENSE.md).
