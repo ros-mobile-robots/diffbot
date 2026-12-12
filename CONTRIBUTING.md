@@ -2,13 +2,13 @@
 
 DiffBot and Remo are two differential drive robots for ROS 1 Noetic. This repository has their ROS packages, the Teensy firmware and the dev container. Remo's robot model is in [remo_description](https://github.com/ros-mobile-robots/remo_description), and the documentation is at [ros-mobile-robots.com](https://ros-mobile-robots.com), from [ros-mobile-robots.github.io](https://github.com/ros-mobile-robots/ros-mobile-robots.github.io).
 
-Ask questions and get help with your build in [Discussions](https://github.com/ros-mobile-robots/diffbot/discussions/categories/q-a), where the answers stay easy to find. Report bugs and request features as an issue in the repository they affect: [diffbot](https://github.com/ros-mobile-robots/diffbot/issues), [remo_description](https://github.com/ros-mobile-robots/remo_description/issues) for Remo's model, or [ros-mobile-robots.github.io](https://github.com/ros-mobile-robots/ros-mobile-robots.github.io/issues) for the documentation. For a larger change, open an issue first, so the approach can be agreed before you write the code. This branch is ROS 1 Noetic; a move to ROS 2 is [future work](README.md#ros-2), so please discuss it in an issue first.
+Ask questions and get help with your build in [Discussions](https://github.com/ros-mobile-robots/diffbot/discussions/categories/q-a), where the answers stay easy to find. Report bugs and request features as an issue in the repository they affect: [diffbot](https://github.com/ros-mobile-robots/diffbot/issues), [remo_description](https://github.com/ros-mobile-robots/remo_description/issues) for Remo's model, or [ros-mobile-robots.github.io](https://github.com/ros-mobile-robots/ros-mobile-robots.github.io/issues) for the documentation. For a larger change, open an issue first, so the approach can be agreed before you write the code. This branch is ROS 1 Noetic; a move to ROS 2 is [future work](README.md#ros-2-and-what-comes-next), so please discuss it in an issue first.
 
 The documentation's [Contributing](https://ros-mobile-robots.com/development/) section explains the repositories, the roadmap, the dev container and the automated checks in more detail.
 
 ## Set up
 
-The quickest working setup is the dev container in [`.devcontainer/noetic`](.devcontainer/noetic): open your clone in VS Code and choose **Reopen in Container**. It has ROS Noetic, Gazebo 11 and everything the packages need, clones `remo_description`, at the version pinned in [`diffbot_dev.repos`](diffbot_dev.repos), and `rplidar_ros`, and builds the workspace in `~/catkin_ws`. CI builds the same image. Without the container, follow the [installation steps](README.md#installation) in the README.
+The quickest working setup is the dev container in [`.devcontainer/noetic`](.devcontainer/noetic): open your clone in VS Code and choose **Reopen in Container**. It has ROS Noetic, Gazebo 11 and everything the packages need, clones `remo_description`, at the version pinned in [`diffbot_dev.repos`](diffbot_dev.repos), and `rplidar_ros`, and builds the workspace in `~/catkin_ws`. CI builds the same image. Without the container, follow the [installation steps](README.md#build) in the README.
 
 When the pin moves to a new version, an existing workspace keeps its old checkout of `remo_description`, because the setup doesn't replace repositories that are already there. Check out the new version yourself, then build again. If `git status` shows changes of your own, commit them on a branch first: the checkout would either stop on them or carry them over to the new version.
 
@@ -16,7 +16,7 @@ When the pin moves to a new version, an existing workspace keeps its old checkou
 cd ~/catkin_ws/src/remo_description
 git status                                          # no changes of your own?
 git fetch --tags
-git checkout 2.5.0                                  # the version in diffbot_dev.repos
+git checkout 2.7.0                                  # the version in diffbot_dev.repos
 ```
 
 ## Build and test
@@ -82,4 +82,4 @@ You don't need to say whether you used AI.
 
 ## License
 
-By contributing, you agree that your contributions are licensed under this repository's [BSD 3-Clause License](LICENSE). The exception is the wheel meshes `diffbot_description/meshes/components/wheel.stl`, `diffbot_description/meshes/diffbot/wheel_rim.stl` and `wheel_tire.stl`: GrabCAD's terms apply to them and to changes of them ([the notice next to `wheel.stl`](diffbot_description/meshes/components/wheel.LICENSE.md)).
+By contributing, you agree that your contributions are licensed under this repository's [BSD 3-Clause License](LICENSE). Some files carry their own terms, which the README's [License](README.md#license) section lists. GrabCAD's terms apply to the wheel meshes `diffbot_description/meshes/components/wheel.stl`, `diffbot_description/meshes/diffbot/wheel_rim.stl` and `wheel_tire.stl`, and to files made from them. [The notice next to `wheel.stl`](diffbot_description/meshes/components/wheel.LICENSE.md) sets the terms out.

@@ -2,7 +2,7 @@
 
 ROS 1 Noetic and the robot's packages in a Docker image, for the robot's computer: a Raspberry Pi 4 B with a current host OS, such as Ubuntu Server 24.04, instead of a native Ubuntu 20.04 installation. The page [Robot Container](https://ros-mobile-robots.com/processing_units/robot-container/) explains the setup step by step; this is the short version.
 
-**Experimental:** CI builds the image for arm64 and amd64 and tests it without hardware. On Remo's Raspberry Pi 4 B, an image built on that Raspberry Pi started the bringup and turned the wheels by teleop, with the wheels off the ground ([the bench record](https://github.com/ros-mobile-robots/diffbot/issues/160#issuecomment-6550353204)). Still open on a robot: the published image's download, the lidar's scans and a drive on the floor ([#109](https://github.com/ros-mobile-robots/diffbot/issues/109)).
+**Experimental:** CI builds the image for arm64 and amd64 and tests it without hardware. On 2026-10-31, an image built on Remo's Raspberry Pi 4 B ran there. With Remo on a stand and its wheels off the ground, the bringup started and teleop turned the wheels forward, backward, left and right, as [the bench checks' results in #160](https://github.com/ros-mobile-robots/diffbot/issues/160#issuecomment-6550353204) record. The ROS master ran on the robot in that check, without `ROS_MASTER_URI`. No lidar was connected. Still open on a robot: the published image's download, the lidar's scans and a drive on the floor ([#109](https://github.com/ros-mobile-robots/diffbot/issues/109)).
 
 | File | What it's for |
 |:--|:--|
