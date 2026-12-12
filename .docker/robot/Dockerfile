@@ -1,9 +1,9 @@
 # Robot image for DiffBot and Remo on ROS 1 Noetic (Ubuntu 20.04), for the robot's computer:
 # a Raspberry Pi 4 B (arm64) with a current host OS, for example Ubuntu Server 24.04, and
 # Docker Engine. It also builds on amd64, for CI and for trying it on a PC.
-# Unlike the dev container (.devcontainer/noetic), it builds only the packages that the robot
-# runs (PACKAGES below): the hardware interface, the controllers, rosserial for the Teensy, the
-# robot models and the lidar driver. It installs no Gazebo and no navigation. The copy of the
+# catkin builds the packages in PACKAGES below for the bringup, hardware interface, controllers,
+# messages, robot models and lidar driver. rosdep installs rosserial for the Teensy as a
+# dependency of diffbot_base. The image installs no Gazebo and no navigation. The copy of the
 # repository in the workspace still holds their sources, unbuilt, and the build tools stay in the
 # image. RViz is in the image although the robot never opens it: the robot models' packages
 # declare it as a dependency, so rosdep installs it.

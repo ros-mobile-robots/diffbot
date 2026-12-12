@@ -3,8 +3,8 @@
 # test needs no hardware; a test on the real robot is still needed after a change.
 # On noetic-devel, the publish job then publishes the tested images to GitHub's container
 # registry as ghcr.io/ros-mobile-robots/diffbot-robot, for the robot to download.
-# It is a workflow of its own because it runs only when the image's inputs change, needs a runner
-# of each architecture, and is the only workflow that may write packages.
+# This workflow has its own path filters for automatic runs, needs a runner of each architecture
+# and is the only workflow that may write packages.
 
 name: Robot container
 
@@ -102,27 +102,32 @@ jobs:
           ROBOT_IMAGE: ghcr.io/ros-mobile-robots/diffbot-robot:noetic
         run: |
           cd .docker/robot
-          list_build_targets() {
-            docker compose --profile '*' "$@" config --format json |
-              jq -c '[.services[] | select(.build) | .image, .build.tags[]?] | unique'
+          check_build_targets() {
+            local expected_targets=$1 build_targets
+            shift
+            build_targets=$(docker compose --profile '*' "$@" config --format json |
+              jq -c '[.services[] | select(.build) | .image, .build.tags[]?] | unique')
+            test "$build_targets" = "$expected_targets"
           }
-          test "$(list_build_targets -f compose.yaml)" = '[]'
-          test "$(list_build_targets -f compose.build.yaml)" = '["diffbot-robot:local"]'
-          test "$(list_build_targets -f compose.yaml -f compose.build.yaml)" = '["diffbot-robot:local"]'
-          test "$(list_build_targets -f compose.build.yaml -f compose.yaml)" = '["diffbot-robot:local"]'
+          check_build_targets '[]' -f compose.yaml
+          check_build_targets '["diffbot-robot:local"]' -f compose.build.yaml
+          check_build_targets '["diffbot-robot:local"]' -f compose.yaml -f compose.build.yaml
+          check_build_targets '["diffbot-robot:local"]' -f compose.build.yaml -f compose.yaml
       # compose.build.yaml's service robot-image exists only to be built. Its scale of 0 keeps up
       # from starting a container of it, which would run the image's default command, the
       # bringup, next to the service bringup. The file alone and both orders with compose.yaml.
       - name: Check that up starts no container of the build service
         run: |
           cd .docker/robot
-          read_build_service_scale() {
-            env -u ROBOT_IMAGE docker compose --env-file env.example --profile '*' "$@" \
-              config --format json | jq -c '.services["robot-image"].scale'
+          check_build_service_scale() {
+            local scale
+            scale=$(env -u ROBOT_IMAGE docker compose --env-file env.example --profile '*' "$@" \
+              config --format json | jq -c '.services["robot-image"].scale')
+            test "$scale" = 0
           }
-          test "$(read_build_service_scale -f compose.build.yaml)" = 0
-          test "$(read_build_service_scale -f compose.yaml -f compose.build.yaml)" = 0
-          test "$(read_build_service_scale -f compose.build.yaml -f compose.yaml)" = 0
+          check_build_service_scale -f compose.build.yaml
+          check_build_service_scale -f compose.yaml -f compose.build.yaml
+          check_build_service_scale -f compose.build.yaml -f compose.yaml
       # The publish job's script, without a registry: stand-ins answer its reads, and the test
       # checks which tags the script writes for each answer of the registry.
       - name: Test the publish script
