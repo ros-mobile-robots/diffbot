@@ -1,13 +1,19 @@
 #!/bin/bash
 # Smoke test of the robot image, without hardware. It runs inside a container of the image, not on
 # the host: CI starts it there (.github/workflows/robot_container.yml), directly and through
-# compose.yaml. It checks that the packages are built, roscore starts, the robot models expand,
-# the launch files parse, the programs that talk to the hardware are there, and Remo's bringup
-# starts its two controllers. It can't show that the Teensy or the lidar work: no test here talks
-# to a device, and the lidar driver isn't started. To run it in a container of the image, from
-# the repository's root:
+# compose.yaml. The image's entry point has loaded ROS and the workspace before it runs this
+# script. The test can't show that the Teensy or the lidar work: no step talks to a device, and
+# the lidar driver isn't started. To run it in a container of the image, from the repository's
+# root:
 #   docker run --rm -v "$PWD/.docker/robot/smoke_test.sh:/smoke_test.sh:ro" diffbot-robot:local bash /smoke_test.sh
-set -eo pipefail
+# The steps, each with its line in the output:
+#   1. The packages are found.
+#   2. The programs that talk to the hardware exist and are executable.
+#   3. Both robot models expand.
+#   4. roscore starts.
+#   5. The launch files parse, and the lidar's launch file names its driver's node in /diffbot.
+#   6. Remo's bringup starts without hardware: the model loads and both controllers run.
+set -euo pipefail
 
 echo "== The packages are found"
 for p in $DIFFBOT_PACKAGES rosserial_python teleop_twist_keyboard; do
