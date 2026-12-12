@@ -7,8 +7,8 @@
 # copy. The stand-ins answer only the exact references that the script should read: the version's
 # tag and noetic's for "does this tag exist?", the staging tag, the version's and noetic's for a
 # digest, an index's digest or noetic for an index, and the digests in the index for an image.
-# Any other read is noted as unexpected and fails. git is the real one, in a small history of its
-# own, so that "noetic only moves forward" is tested with git's own answers. CI runs the tests in
+# Any other read is noted as unexpected and fails. Git runs in a small history of its own.
+# A wrapper can fail the object type lookup or either ancestry query. CI runs the tests in
 # the workflow Robot container, before it builds the image (.github/workflows/robot_container.yml).
 # To run them, with jq and git, in the repository's root:
 #   .docker/robot/test_publish_image.sh
@@ -299,6 +299,24 @@ fi
 STAND_IN
 }
 
+# Step 2. Git can fail after printing a valid type. The first commit of an ancestry query
+# selects which direction fails. All other queries get Git's own answers.
+write_git_wrapper() {
+  cat > "$work/bin/git" <<'STAND_IN'
+#!/usr/bin/env bash
+set -euo pipefail
+PATH=$ORIGINAL_PATH
+if [[ $# -eq 3 && $1 == cat-file && $2 == -t && $3 == "$NOETIC_COMMIT" ]]; then
+  git "$@"
+  exit "$NOETIC_TYPE_EXIT_CODE"
+fi
+if [[ $# -eq 4 && $1 == merge-base && $2 == --is-ancestor && $3 == "$FAILED_ANCESTOR" ]]; then
+  exit 23
+fi
+exec git "$@"
+STAND_IN
+}
+
 # Step 2. sleep: the script waits 15 s between two tries of a read. The tests don't wait.
 write_sleep_stand_in() {
   printf '#!/usr/bin/env bash\n' > "$work/bin/sleep"
@@ -310,22 +328,30 @@ write_stand_ins() {
   write_login_file
   write_skopeo_stand_in
   write_docker_stand_in
+  write_git_wrapper
   write_sleep_stand_in
-  chmod +x "$work/bin/skopeo" "$work/bin/docker" "$work/bin/sleep"
+  chmod +x "$work/bin/skopeo" "$work/bin/docker" "$work/bin/git" "$work/bin/sleep"
+}
+
+# run_tests calls each test in an if, where errexit doesn't stop a failed fixture operation.
+abort_tests() {
+  echo "Test harness: $*" >&2
+  exit 1
 }
 
 # The first argument is the registry's answer for both tags. The rest are overrides for this
 # run (NAME=value), then the command and its arguments. Sets exit_code, writes and output.
 run_with_stand_ins() {
-  local registry_answer=$1
+  local registry_answer=$1 file
   shift
-  : > "$work/writes"
-  : > "$work/reads"
-  : > "$work/summary"
+  for file in "$work/writes" "$work/reads" "$work/summary"; do
+    : > "$file" || abort_tests "Could not reset $file"
+  done
   exit_code=0
-  (cd "$work/history" &&
+  {
     env PATH="$work/bin:$PATH" DOCKER_CONFIG="$work" AUTH_FILE="$work/config.json" \
-      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ORIGINAL_PATH="$PATH" \
+      NOETIC_TYPE_EXIT_CODE=0 FAILED_ANCESTOR='' \
       GITHUB_STEP_SUMMARY="$work/summary" WRITES="$work/writes" READS="$work/reads" \
       ARCHIVES="$work/archives" IMAGE="$IMAGE" VERSION="$VERSION" \
       VERSION_ANSWER="$registry_answer" NOETIC_ANSWER="$registry_answer" \
@@ -342,9 +368,10 @@ run_with_stand_ins() {
       AMD64_ARCHIVE_DESCRIPTION="$DESCRIPTION" \
       ARM64_ARCHIVE_PLATFORM=linux/arm64 ARM64_ARCHIVE_COMMIT="$COMMIT" \
       ARM64_ARCHIVE_DESCRIPTION="$DESCRIPTION" \
-      FIRST_PUBLICATION=false INSECURE_REGISTRY=false "$@") > "$work/output" 2>&1 || exit_code=$?
-  writes=$(cat "$work/writes")
-  output=$(cat "$work/output")
+      FIRST_PUBLICATION=false INSECURE_REGISTRY=false "$@" || exit_code=$?
+  } > "$work/output" 2>&1 || abort_tests "Could not reset $work/output"
+  writes=$(cat "$work/writes") || abort_tests "Could not read $work/writes"
+  output=$(cat "$work/output") || abort_tests "Could not read $work/output"
 }
 
 run_publisher() {
@@ -399,37 +426,87 @@ assert_stand_in_rejects_call() {
   assert_exit_code_and_writes 90 "unexpected: $command $*" "$command $*"
 }
 
-test_skopeo_rejects_incomplete_calls_and_wrong_options() {
-  assert_stand_in_rejects_call skopeo &&
-    assert_stand_in_rejects_call skopeo inspect &&
-    assert_stand_in_rejects_call skopeo inspect --raw --authfile "$work/config.json" &&
-    assert_stand_in_rejects_call skopeo inspect --raw --wrong "$work/config.json" "docker://$VERSION" &&
-    assert_stand_in_rejects_call skopeo copy --format oci --dest-authfile "$work/config.json"
+test_skopeo_rejects_a_call_without_arguments() {
+  assert_stand_in_rejects_call skopeo
 }
 
-test_skopeo_rejects_reads_with_wrong_or_extra_references() {
+test_skopeo_rejects_inspect_without_arguments() {
+  assert_stand_in_rejects_call skopeo inspect
+}
+
+test_skopeo_rejects_a_raw_read_without_a_reference() {
+  assert_stand_in_rejects_call skopeo inspect --raw --authfile "$work/config.json"
+}
+
+test_skopeo_rejects_a_raw_read_with_the_wrong_authfile_option() {
+  assert_stand_in_rejects_call skopeo inspect --raw --wrong "$work/config.json" "docker://$VERSION"
+}
+
+test_skopeo_rejects_a_copy_without_a_source_or_destination() {
+  assert_stand_in_rejects_call skopeo copy --format oci --dest-authfile "$work/config.json"
+}
+
+test_skopeo_rejects_a_raw_read_with_an_extra_reference() {
   assert_stand_in_rejects_call skopeo inspect --raw --authfile "$work/config.json" \
-    "docker://$IMAGE:wrong" "docker://$VERSION" &&
-    assert_stand_in_rejects_call skopeo inspect --config docker-archive:wrong \
-      "docker-archive:$work/archives/robot-image-amd64/robot-image.tar.gz" &&
-    assert_stand_in_rejects_call skopeo inspect --raw --authfile "$work/config.json" "docker://$IMAGE:wrong" &&
-    assert_stand_in_rejects_call skopeo inspect --config docker-archive:wrong
+    "docker://$IMAGE:wrong" "docker://$VERSION"
 }
 
-test_docker_rejects_incomplete_calls_and_wrong_options() {
-  assert_stand_in_rejects_call docker &&
-    assert_stand_in_rejects_call docker buildx imagetools inspect "$VERSION" --format &&
-    assert_stand_in_rejects_call docker buildx imagetools inspect "$VERSION" --wrong '{{json .Manifest}}' &&
-    assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE@$AMD64_DIGEST" --wrong '{{json .Image}}' &&
-    assert_stand_in_rejects_call docker buildx imagetools create --tag "$VERSION"
+test_skopeo_rejects_an_archive_read_with_an_extra_reference() {
+  assert_stand_in_rejects_call skopeo inspect --config docker-archive:wrong \
+    "docker-archive:$work/archives/robot-image-amd64/robot-image.tar.gz"
 }
 
-test_docker_rejects_reads_with_wrong_or_extra_references() {
-  assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE:noetic" --raw "$VERSION" &&
-    assert_stand_in_rejects_call docker buildx imagetools inspect "$VERSION" --format '{{json .Manifest}}' "$IMAGE:noetic" &&
-    assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE:wrong" --raw &&
-    assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE:wrong" --format '{{json .Manifest}}' &&
-    assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE@$OTHER_DIGEST" --format '{{json .Image}}'
+test_skopeo_rejects_a_raw_read_of_an_unexpected_tag() {
+  assert_stand_in_rejects_call skopeo inspect --raw --authfile "$work/config.json" \
+    "docker://$IMAGE:wrong"
+}
+
+test_skopeo_rejects_a_read_of_an_unexpected_archive() {
+  assert_stand_in_rejects_call skopeo inspect --config docker-archive:wrong
+}
+
+test_docker_rejects_a_call_without_arguments() {
+  assert_stand_in_rejects_call docker
+}
+
+test_docker_rejects_a_read_without_a_format_value() {
+  assert_stand_in_rejects_call docker buildx imagetools inspect "$VERSION" --format
+}
+
+test_docker_rejects_a_manifest_read_with_the_wrong_format_option() {
+  assert_stand_in_rejects_call docker buildx imagetools inspect "$VERSION" --wrong '{{json .Manifest}}'
+}
+
+test_docker_rejects_an_image_read_with_the_wrong_format_option() {
+  assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE@$AMD64_DIGEST" \
+    --wrong '{{json .Image}}'
+}
+
+test_docker_rejects_a_create_call_without_a_source() {
+  assert_stand_in_rejects_call docker buildx imagetools create --tag "$VERSION"
+}
+
+test_docker_rejects_a_raw_read_with_an_extra_reference() {
+  assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE:noetic" --raw "$VERSION"
+}
+
+test_docker_rejects_a_manifest_read_with_an_extra_reference() {
+  assert_stand_in_rejects_call docker buildx imagetools inspect "$VERSION" \
+    --format '{{json .Manifest}}' "$IMAGE:noetic"
+}
+
+test_docker_rejects_a_raw_read_of_an_unexpected_tag() {
+  assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE:wrong" --raw
+}
+
+test_docker_rejects_a_manifest_read_of_an_unexpected_tag() {
+  assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE:wrong" \
+    --format '{{json .Manifest}}'
+}
+
+test_docker_rejects_an_image_read_with_an_unexpected_digest() {
+  assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE@$OTHER_DIGEST" \
+    --format '{{json .Image}}'
 }
 
 test_docker_rejects_a_read_of_an_image_missing_from_the_index() {
@@ -678,14 +755,14 @@ test_publisher_writes_nothing_when_a_digest_ends_with_a_line_feed() {
 
 test_publisher_publishes_everything_in_the_rerun_after_a_failed_arm64_copy() {
   local status=0
-  echo 1 > "$work/arm64-copy-failures"
+  echo 1 > "$work/arm64-copy-failures" || abort_tests "Could not reset $work/arm64-copy-failures"
   run_publisher manifest_unknown
   assert_exit_code_and_writes 1 "copy robot-image-amd64 $VERSION-amd64" "the first run" || status=1
   if [ "$status" -eq 0 ]; then
     run_publisher manifest_unknown
     assert_exit_code_and_writes 0 "$COMPLETE_PUBLICATION" "the rerun" || status=1
   fi
-  rm -f "$work/arm64-copy-failures"
+  rm -f "$work/arm64-copy-failures" || abort_tests "Could not remove $work/arm64-copy-failures"
   return "$status"
 }
 
@@ -757,6 +834,24 @@ test_publisher_writes_nothing_when_the_noetic_read_fails_after_printing_a_valid_
     assert_output_contains "Could not read the index for $IMAGE:noetic"
 }
 
+test_publisher_writes_nothing_when_the_type_lookup_fails_after_printing_commit() {
+  run_publisher present NOETIC_COMMIT="$EARLIER_COMMIT" NOETIC_TYPE_EXIT_CODE=23
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "Could not read the object type of $EARLIER_COMMIT for $IMAGE:noetic"
+}
+
+test_publisher_fails_without_writes_when_the_first_ancestry_query_fails() {
+  run_publisher present NOETIC_COMMIT="$LATER_COMMIT" FAILED_ANCESTOR="$LATER_COMMIT"
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "Could not check whether $LATER_COMMIT is an ancestor of $COMMIT"
+}
+
+test_publisher_fails_without_writes_when_the_reverse_ancestry_query_fails() {
+  run_publisher present NOETIC_COMMIT="$LATER_COMMIT" FAILED_ANCESTOR="$COMMIT"
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "Could not check whether $COMMIT is an ancestor of $LATER_COMMIT"
+}
+
 test_publisher_moves_only_noetic_when_the_version_is_published_and_noetic_is_missing() {
   run_publisher present NOETIC_ANSWER=manifest_unknown
   assert_exit_code_and_writes 0 "$NOETIC_MOVE"
@@ -764,7 +859,8 @@ test_publisher_moves_only_noetic_when_the_version_is_published_and_noetic_is_mis
 
 test_publisher_leaves_noetic_when_it_is_at_an_unrelated_commit() {
   run_publisher present NOETIC_COMMIT="$UNRELATED_COMMIT"
-  assert_exit_code_and_writes 1 ""
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "$UNRELATED_COMMIT, which isn't before or after $COMMIT in git history"
 }
 
 test_publisher_leaves_noetic_when_it_has_no_commit() {
@@ -793,10 +889,25 @@ test_publisher_leaves_noetic_when_its_commit_is_not_in_the_history() {
 }
 
 readonly TESTS=(
-  test_skopeo_rejects_incomplete_calls_and_wrong_options
-  test_skopeo_rejects_reads_with_wrong_or_extra_references
-  test_docker_rejects_incomplete_calls_and_wrong_options
-  test_docker_rejects_reads_with_wrong_or_extra_references
+  test_skopeo_rejects_a_call_without_arguments
+  test_skopeo_rejects_inspect_without_arguments
+  test_skopeo_rejects_a_raw_read_without_a_reference
+  test_skopeo_rejects_a_raw_read_with_the_wrong_authfile_option
+  test_skopeo_rejects_a_copy_without_a_source_or_destination
+  test_skopeo_rejects_a_raw_read_with_an_extra_reference
+  test_skopeo_rejects_an_archive_read_with_an_extra_reference
+  test_skopeo_rejects_a_raw_read_of_an_unexpected_tag
+  test_skopeo_rejects_a_read_of_an_unexpected_archive
+  test_docker_rejects_a_call_without_arguments
+  test_docker_rejects_a_read_without_a_format_value
+  test_docker_rejects_a_manifest_read_with_the_wrong_format_option
+  test_docker_rejects_an_image_read_with_the_wrong_format_option
+  test_docker_rejects_a_create_call_without_a_source
+  test_docker_rejects_a_raw_read_with_an_extra_reference
+  test_docker_rejects_a_manifest_read_with_an_extra_reference
+  test_docker_rejects_a_raw_read_of_an_unexpected_tag
+  test_docker_rejects_a_manifest_read_of_an_unexpected_tag
+  test_docker_rejects_an_image_read_with_an_unexpected_digest
   test_docker_rejects_a_read_of_an_image_missing_from_the_index
   test_publisher_publishes_both_images_and_both_tags_when_the_registry_reports_manifest_unknown
   test_publisher_summary_lists_the_image_of_each_architecture
@@ -848,6 +959,9 @@ readonly TESTS=(
   test_publisher_publishes_only_the_version_when_noetic_is_at_a_later_commit
   test_publisher_moves_only_noetic_when_the_version_is_published_and_noetic_is_at_an_earlier_commit
   test_publisher_writes_nothing_when_the_noetic_read_fails_after_printing_a_valid_index
+  test_publisher_writes_nothing_when_the_type_lookup_fails_after_printing_commit
+  test_publisher_fails_without_writes_when_the_first_ancestry_query_fails
+  test_publisher_fails_without_writes_when_the_reverse_ancestry_query_fails
   test_publisher_moves_only_noetic_when_the_version_is_published_and_noetic_is_missing
   test_publisher_leaves_noetic_when_it_is_at_an_unrelated_commit
   test_publisher_leaves_noetic_when_it_has_no_commit
@@ -859,13 +973,15 @@ readonly TESTS=(
 
 # Steps 3 and 4. A failed test prints the script's output, which says where the script stopped.
 run_tests() {
-  local failed=0 name
+  local failed=0 name line
   for name in "${TESTS[@]}"; do
     if "$name"; then
       echo "ok      $name"
     else
       echo "FAILED  $name"
-      sed 's/^/  | /' "$work/output"
+      while IFS= read -r line; do
+        printf '  | %s\n' "$line"
+      done <<<"$output"
       failed=$((failed + 1))
     fi
   done
@@ -877,6 +993,7 @@ main() {
   make_history
   set_expected_writes
   write_stand_ins
+  cd "$work/history" || abort_tests "Could not enter $work/history"
   run_tests
 }
 

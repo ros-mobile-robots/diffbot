@@ -358,14 +358,28 @@ reuse_version() {
 # Step 5. noetic's commit, from its index's annotation: the full ID of a commit of this
 # repository's history, not of a tag or any other object, and nothing after the 40 digits
 read_noetic_commit() {
-  local noetic_raw noetic_commit
+  local noetic_raw noetic_commit object_type
   noetic_raw=$(read_index_raw "$image:noetic") || fail "Could not read the index for $image:noetic"
   if ! noetic_commit=$(jq -er --arg label "$REVISION" \
-    '.annotations[$label] | strings | select(test("^[0-9a-f]{40}\\z"))' <<<"$noetic_raw") ||
-    [ "$(git cat-file -t "$noetic_commit" 2> /dev/null || true)" != commit ]; then
+    '.annotations[$label] | strings | select(test("^[0-9a-f]{40}\\z"))' <<<"$noetic_raw"); then
     fail "$image:noetic has the commit annotation $(jq -c --arg label "$REVISION" '.annotations[$label]' <<<"$noetic_raw"), which isn't a commit of this repository"
   fi
+  object_type=$(git cat-file -t "$noetic_commit") ||
+    fail "Could not read the object type of $noetic_commit for $image:noetic"
+  if [ "$object_type" != commit ]; then
+    fail "$image:noetic names a $object_type object ($noetic_commit) instead of a commit"
+  fi
   echo "$noetic_commit"
+}
+
+# Step 5. Only status 1 means that the first commit isn't an ancestor of the second.
+is_ancestor() {
+  local status=0
+  git merge-base --is-ancestor "$1" "$2" || status=$?
+  case "$status" in
+    0|1) return "$status" ;;
+    *) fail "Could not check whether $1 is an ancestor of $2 (git exited with $status)" ;;
+  esac
 }
 
 # Step 5. MOVE if noetic's commit is earlier than this one, STAY if it is later, SAME if it is this
@@ -374,9 +388,9 @@ decide_noetic_update() {
   local noetic_commit=$1
   if [ "$noetic_commit" = "$commit" ]; then
     echo "$SAME"
-  elif git merge-base --is-ancestor "$noetic_commit" "$commit"; then
+  elif is_ancestor "$noetic_commit" "$commit"; then
     echo "$MOVE"
-  elif git merge-base --is-ancestor "$commit" "$noetic_commit"; then
+  elif is_ancestor "$commit" "$noetic_commit"; then
     echo "$STAY"
   else
     fail "$image:noetic has the commit $noetic_commit, which isn't before or after $commit in git history"
