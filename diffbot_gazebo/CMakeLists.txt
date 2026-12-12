@@ -202,7 +202,11 @@ install(DIRECTORY launch models worlds
 install(PROGRAMS scripts/record_drive_video.sh
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
+install(FILES scripts/video_drive.py
+  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+)
 catkin_install_python(PROGRAMS
+  scripts/supervise_simulation.py
   scripts/drive_for_video.py
   scripts/encode_drive_video.py
   scripts/make_video_world.py
@@ -235,6 +239,11 @@ if(CATKIN_ENABLE_TESTING)
   # the simulation's and the real robot's launch files load them, and that the controller's wheel
   # joints are in the URDF, each with a velocity interface (test/test_geometry_consistency.py)
   catkin_add_nosetests(test/test_geometry_consistency.py)
+  # The recorder's data, clock and encoder, the settings shared with the simulation test,
+  # and the ROS driver's published commands on a stepped clock. None needs a running Gazebo.
+  catkin_add_nosetests(test/test_video_recorder.py)
+  catkin_add_nosetests(test/test_video_launch.py)
+  add_rostest(test/drive_for_video.test)
   # The ekf switch in the launch files, both ways, without starting them
   catkin_add_nosetests(test/test_ekf_switch.py)
   # The same robots with the EKF and a wrong wheel separation (test/test_ekf.py)

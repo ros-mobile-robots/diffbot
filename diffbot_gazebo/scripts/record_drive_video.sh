@@ -11,10 +11,12 @@
 # script creates ~/.ros/sim_video/<date>-<time>. After a successful run, the folder holds:
 #   diffbot_drive.mp4   the video: H.264, 960x540, 30 frames per second of simulation time
 #   diffbot_drive.json  model, commit, commands, the image's software and the settings
+#   wheel.LICENSE.md    the wheel model's credit from diffbot_description
 #   record.log          this script's messages
 #   simulation.log      the messages of roslaunch, Gazebo and the controllers
 #   xvfb.log            the messages of Xvfb, the virtual display
-# Any failed step stops the script with an error. The folder then holds no video, only the logs.
+# Keep wheel.LICENSE.md with the video. A failed recording retains this run's logs.
+# The output filesystem must support directory locks and hard links.
 #
 # The steps:
 # 1. make_video_world.py writes a copy of the test's world (worlds/diffbot_empty.world) with a
@@ -29,14 +31,11 @@
 # 5. The simulation stops
 # 6. encode_drive_video.py cuts the frames to the drive, encodes the MP4, checks it and writes the
 #    JSON file
+# 7. Publish the wheel credit, JSON file and checked video together
 set -euo pipefail
 
 readonly MODEL=diffbot
 readonly VIDEO_NAME=${MODEL}_drive
-# The camera: image size (pixels) and frames per second of simulation time
-readonly WIDTH=960
-readonly HEIGHT=540
-readonly RATE=30
 # Simulation time (s) with the robot at rest, before and after the drive
 readonly PAD=0.5
 # The ROS master's and the Gazebo server's ports. Not the defaults (11311 and 11345), which a
@@ -53,10 +52,10 @@ readonly ENCODE_TIMEOUT=300   # for encode_drive_video.py
 script_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 out_dir=
 work_dir=
-ros_home=
+stage_dir=
 tee_pid=
 xvfb_pid=
-launch_pid=
+supervisor_pid=
 driver_pid=
 encoder_pid=
 encoder_group=
@@ -120,20 +119,50 @@ port_in_use() {
     (: < "/dev/tcp/127.0.0.1/$1") 2> /dev/null
 }
 
-# Create the output folder, or check that the given one is empty
+# Lock the directory itself before checking for entries. Keep the descriptor open through
+# cleanup. -q prints even a name consisting entirely of newlines as nonempty text.
 prepare_output() {
+    local entries
     out_dir=${1:-${ROS_HOME:-$HOME/.ros}/sim_video/$(date +%Y%m%d-%H%M%S)}
-    if [[ -e $out_dir && -n $(ls -A "$out_dir") ]]; then
-        fail "$out_dir isn't empty: give a new or empty folder, so it holds only this run's files"
-    fi
-    mkdir -p "$out_dir"
-    out_dir=$(readlink -f "$out_dir")
+    mkdir -p -- "$out_dir"
+    out_dir=$(readlink -f -- "$out_dir")
+    exec {output_fd}< "$out_dir" || fail "cannot open $out_dir"
+    flock -n "$output_fd" || fail "cannot lock $out_dir for this recording"
+    entries=$(ls -Aq -- "$out_dir") || fail "cannot list $out_dir"
+    [[ -z $entries ]] || fail "$out_dir isn't empty: give a new or empty folder"
+}
+
+# The private copies stay on the destination filesystem. ln -T fails if the name already
+# exists, even for a directory or a dangling symlink. Write through the private name.
+open_log() {
+    : > "$stage_dir/$1"
+    ln -T -- "$stage_dir/$1" "$out_dir/$1"
+}
+
+publish_recording() {
+    local description_dir name
+    description_dir=$(rospack find diffbot_description)
+    cp -- "$description_dir/meshes/components/wheel.LICENSE.md" "$stage_dir/"
+    for name in wheel.LICENSE.md "$VIDEO_NAME.json" "$VIDEO_NAME.mp4"; do
+        ln -T -- "$stage_dir/$name" "$out_dir/$name"
+    done
+}
+
+# On a partial publication, unlink only names still pointing at this run's files.
+roll_back_recording() {
+    local name
+    for name in "$VIDEO_NAME.mp4" "$VIDEO_NAME.json" wheel.LICENSE.md; do
+        if [[ ! -L $out_dir/$name && $out_dir/$name -ef $stage_dir/$name ]]; then
+            rm -- "$out_dir/$name"
+        fi
+    done
 }
 
 # Start Xvfb on a display number of its own, with a new cookie (the secret that X programs need
 # to use a display) that only this script's programs get through XAUTHORITY
 start_display() {
     local display_number tries=0
+    open_log xvfb.log
     export XAUTHORITY=$work_dir/xauthority
     touch "$XAUTHORITY"
     for display_number in $(seq 99 199); do
@@ -148,7 +177,7 @@ start_display() {
         # script, which then stops the simulation before the display. -displayfd 3: Xvfb writes
         # the display number to file descriptor 3 once it accepts programs
         setsid Xvfb ":$display_number" -auth "$XAUTHORITY" -screen 0 640x480x24 -nolisten tcp \
-            -displayfd 3 3> "$work_dir/display_ready" >> "$out_dir/xvfb.log" 2>&1 &
+            -displayfd 3 3> "$work_dir/display_ready" >> "$stage_dir/xvfb.log" 2>&1 &
         xvfb_pid=$!
         local tenths=0
         while [[ ! -s $work_dir/display_ready ]] && process_running "$xvfb_pid" \
@@ -171,36 +200,36 @@ start_display() {
 }
 
 start_simulation() {
+    local stop_seconds=$1
     log "Starting Gazebo with lockstep and the controllers (launch/sim_video.launch)"
-    # setsid, as for Xvfb. roslaunch starts the ROS master and each node in a session of its own
-    setsid roslaunch -p "$ROS_PORT" diffbot_gazebo sim_video.launch model:="$MODEL" \
+    open_log simulation.log
+    # roslaunch gives each node a separate session. The supervisor adopts even nodes left
+    # behind by an early roslaunch exit, so shutdown doesn't depend on a node's directory.
+    setsid python3 "$script_dir/supervise_simulation.py" "$stop_seconds" \
+        roslaunch -p "$ROS_PORT" diffbot_gazebo sim_video.launch model:="$MODEL" \
         world_name:="$work_dir/video.world" gazebo_port:="$GAZEBO_PORT" \
-        extra_gazebo_args:=--lockstep > "$out_dir/simulation.log" 2>&1 &
-    launch_pid=$!
+        extra_gazebo_args:=--lockstep > "$stage_dir/simulation.log" 2>&1 &
+    supervisor_pid=$!
 }
 
-# Stop the simulation: roslaunch stops its nodes, after SIGINT, escalating to SIGTERM and SIGKILL
-# for each node that doesn't end. If roslaunch itself doesn't end, kill what it started: each of
-# its processes runs in ROS_HOME, a folder of this run
 stop_simulation() {
-    if [[ -n $launch_pid ]]; then
-        end_process "$launch_pid" INT "$STOP_TIMEOUT"
-        launch_pid=
+    [[ -n $supervisor_pid ]] || return 0
+    local status=0
+    # Bash can already have reaped a supervisor whose launcher exited during the drive.
+    # Only signal a job that Bash still tracks as running.
+    if jobs -pr | grep -Fxq "$supervisor_pid"; then
+        kill -TERM "$supervisor_pid" 2> /dev/null || true
     fi
-    [[ -n $ros_home ]] || return 0
-    local proc
-    for proc in /proc/[0-9]*; do
-        if [[ $(readlink "$proc/cwd" 2> /dev/null) == "$ros_home" ]]; then
-            log "killing ${proc#/proc/}, which roslaunch left running"
-            kill -s KILL "${proc#/proc/}" 2> /dev/null || true
-        fi
-    done
+    wait "$supervisor_pid" || status=$?
+    supervisor_pid=
+    return "$status"
 }
 
 # Runs at every exit: stop what this script started, delete the frames, and on failure delete
 # the video and its JSON file, so a failed run leaves only its logs
 cleanup() {
     local status=$?
+    trap '' INT TERM
     set +e
     if [[ -n $driver_pid ]]; then
         end_process "$driver_pid" TERM 10
@@ -218,15 +247,15 @@ cleanup() {
         end_process "$xvfb_pid" TERM 10
     fi
     if [[ -n $work_dir ]]; then
-        rm -rf "$work_dir"
+        rm -r -- "$work_dir"
     fi
-    if ((status != 0)) && [[ -n $out_dir ]]; then
-        rm -f "$out_dir/$VIDEO_NAME.mp4" "$out_dir/$VIDEO_NAME.json"
-        if [[ -s $out_dir/simulation.log ]]; then
+    if ((status != 0)) && [[ -n $stage_dir ]]; then
+        roll_back_recording
+        if [[ -s $stage_dir/simulation.log ]]; then
             log "the end of simulation.log:"
-            tail -n 20 "$out_dir/simulation.log"
+            tail -n 20 "$stage_dir/simulation.log"
         fi
-        log "FAILED with exit status $status, no video. The logs are in $out_dir" >&2
+        log "FAILED with exit status $status. See the logs in $out_dir" >&2
     fi
     # Close the output to tee and give tee a moment to write the rest of it to record.log
     if [[ -n $tee_pid ]]; then
@@ -237,34 +266,42 @@ cleanup() {
             tenths=$((tenths + 1))
         done
     fi
+    if [[ -n $stage_dir ]]; then
+        rm -r -- "$stage_dir"
+    fi
     exit "$status"
 }
 
-main() {
+check_tools() {
     local tool
-    for tool in Xvfb xauth mcookie setsid ffmpeg ffprobe roslaunch rospack python3; do
+    for tool in Xvfb xauth mcookie setsid flock timeout ffmpeg ffprobe roslaunch rospack python3; do
         command -v "$tool" > /dev/null || fail "$tool is missing, run this in the dev container"
     done
-    prepare_output "${1:-}"
+}
+
+start_recording() {
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    stage_dir=$(mktemp -d "$out_dir/.record.XXXXXXXX")
+    open_log record.log
     # Show the messages and also write them to record.log. tee ignores Ctrl+C and SIGTERM, which
     # also reach it, so it writes the cleanup's messages too, and ends when the script closes
     # its output
-    exec > >(trap '' INT TERM && exec tee -a "$out_dir/record.log") 2>&1
+    exec > >(trap '' INT TERM && exec tee -a "$stage_dir/record.log") 2>&1
     tee_pid=$!
     work_dir=$(mktemp -d)
     log "Recording $MODEL's drive into $out_dir"
+}
 
+configure_simulation() {
     # This run's ROS graph and Gazebo server, reachable only from this computer
     export ROS_MASTER_URI=http://localhost:$ROS_PORT
     export ROS_HOSTNAME=localhost
     export GAZEBO_IP=127.0.0.1
     # ROS_HOME is where roslaunch runs the nodes and writes their logs
-    ros_home=$work_dir/ros_home
-    mkdir -p "$ros_home"
-    export ROS_HOME=$ros_home
+    export ROS_HOME=$work_dir/ros_home
+    mkdir -p "$ROS_HOME"
     # Mesa's software renderer, also on computers with a GPU, so the video looks the same
     export LIBGL_ALWAYS_SOFTWARE=1
     local port
@@ -273,34 +310,36 @@ main() {
             fail "port $port is in use: is another recording running?"
         fi
     done
+}
 
+make_world() {
     local package_dir
     package_dir=$(rospack find diffbot_gazebo)
     python3 "$script_dir/make_video_world.py" "$package_dir/worlds/diffbot_empty.world" \
-        "$work_dir/video.world" --frames "$work_dir/frames" --width "$WIDTH" --height "$HEIGHT" \
-        --rate "$RATE"
-    start_display
-    start_simulation
+        "$work_dir/video.world" --frames "$work_dir/frames"
+}
 
+run_driver() {
+    local limit_seconds=$1
     # In the background, so a signal to this script ends the wait at once
-    timeout --kill-after=10 "$DRIVE_TIMEOUT" python3 "$script_dir/drive_for_video.py" \
+    timeout --kill-after=10 "$limit_seconds" python3 "$script_dir/drive_for_video.py" \
         --frames "$work_dir/frames" --pad "$PAD" --output "$work_dir/drive.json" &
     driver_pid=$!
     local driver_status=0
     wait "$driver_pid" || driver_status=$?
     driver_pid=
     ((driver_status == 0)) || fail "drive_for_video.py failed with exit status $driver_status"
+}
 
-    log "Stopping the simulation"
-    stop_simulation
+run_encoder() {
+    local limit_seconds=$1
     # Like the driver: in the background, so a signal ends the wait at once. The video and its
-    # JSON file go to the work folder first and into the output folder only when both are
-    # complete, so a failed or interrupted encoding leaves no file of them in the output
+    # JSON file stay private until both are complete
     # setsid: the encoder gets a session and process group of their own, whose ID is its PID
-    setsid timeout --kill-after=10 "$ENCODE_TIMEOUT" python3 "$script_dir/encode_drive_video.py" \
+    setsid timeout --kill-after=10 "$limit_seconds" python3 "$script_dir/encode_drive_video.py" \
         --frames "$work_dir/frames" --drive "$work_dir/drive.json" \
         --world "$work_dir/video.world" --model "$MODEL" --lockstep \
-        --video "$work_dir/$VIDEO_NAME.mp4" --info "$work_dir/$VIDEO_NAME.json" &
+        --video "$stage_dir/$VIDEO_NAME.mp4" --info "$stage_dir/$VIDEO_NAME.json" &
     encoder_pid=$!
     encoder_group=$encoder_pid
     local encoder_status=0
@@ -308,8 +347,25 @@ main() {
     encoder_pid=
     ((encoder_status == 0)) || fail "encode_drive_video.py failed with exit status $encoder_status"
     encoder_group=
-    mv "$work_dir/$VIDEO_NAME.mp4" "$work_dir/$VIDEO_NAME.json" "$out_dir/"
+}
+
+main() {
+    check_tools
+    prepare_output "${1:-}"
+    start_recording
+    configure_simulation
+    make_world
+    start_display
+    start_simulation "$STOP_TIMEOUT"
+    run_driver "$DRIVE_TIMEOUT"
+    log "Stopping the simulation"
+    stop_simulation
+    run_encoder "$ENCODE_TIMEOUT"
+    publish_recording
+    log '[Wheel D65x25](https://grabcad.com/library/wheel-d65x25-1) by **KlimukVI**, published on GrabCAD on 2019-05-08 as "Wheel D65x25 for Arduino car project".'
     log "Done: $out_dir/$VIDEO_NAME.mp4"
 }
 
-main "$@"
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

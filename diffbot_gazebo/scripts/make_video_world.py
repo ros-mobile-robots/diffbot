@@ -47,7 +47,24 @@ CAMERA_POSE = CameraPose(x=-1.7, y=-1.55, z=0.75, pitch=0.62, yaw=math.pi / 2,
                          horizontal_fov=0.9)
 
 
-def camera_model(frames_dir: str, width: int, height: int, rate: float) -> ET.Element:
+class CameraSettings(NamedTuple):
+    """The camera's image dimensions in pixels and its frame rate in Hz."""
+
+    width: int
+    height: int
+    rate: float
+
+
+class GridLine(NamedTuple):
+    """The dimensions and centre of a grid line on the ground, in metres."""
+
+    size_x: float
+    size_y: float
+    x: float
+    y: float
+
+
+def make_camera_model(frames_dir: str, camera: CameraSettings) -> ET.Element:
     """Return a static model with a camera that saves every frame to frames_dir."""
     pose = CAMERA_POSE
     return ET.fromstring(f"""
@@ -57,13 +74,13 @@ def camera_model(frames_dir: str, width: int, height: int, rate: float) -> ET.El
       <link name="link">
         <sensor name="video" type="camera">
           <always_on>true</always_on>
-          <update_rate>{rate}</update_rate>
+          <update_rate>{camera.rate}</update_rate>
           <visualize>false</visualize>
           <camera name="camera">
             <horizontal_fov>{pose.horizontal_fov}</horizontal_fov>
             <image>
-              <width>{width}</width>
-              <height>{height}</height>
+              <width>{camera.width}</width>
+              <height>{camera.height}</height>
               <format>R8G8B8</format>
             </image>
             <clip>
@@ -79,15 +96,15 @@ def camera_model(frames_dir: str, width: int, height: int, rate: float) -> ET.El
     </model>""")
 
 
-def grid_line(name: str, size_x: float, size_y: float, x: float, y: float) -> ET.Element:
+def make_grid_line(name: str, line: GridLine) -> ET.Element:
     """Return a dark box visual, 1 mm high, lying on the ground at x, y: one line of the grid."""
     return ET.fromstring(f"""
         <visual name="{name}">
-          <pose>{x} {y} 0.0005 0 0 0</pose>
+          <pose>{line.x} {line.y} 0.0005 0 0 0</pose>
           <cast_shadows>false</cast_shadows>
           <geometry>
             <box>
-              <size>{size_x} {size_y} 0.001</size>
+              <size>{line.size_x} {line.size_y} 0.001</size>
             </box>
           </geometry>
           <material>
@@ -99,7 +116,7 @@ def grid_line(name: str, size_x: float, size_y: float, x: float, y: float) -> ET
         </visual>""")
 
 
-def grid_model() -> ET.Element:
+def make_grid_model() -> ET.Element:
     """Return a static model with the floor grid's lines, visuals only, so nothing collides."""
     model = ET.fromstring('<model name="floor_grid"><static>true</static></model>')
     link = ET.SubElement(model, 'link', name='link')
@@ -107,8 +124,10 @@ def grid_model() -> ET.Element:
     length = 2 * GRID_HALF_SIZE
     for index in range(line_count):
         offset = -GRID_HALF_SIZE + index * GRID_SPACING
-        link.append(grid_line(f'line_x_{index}', length, GRID_LINE_WIDTH, 0.0, offset))
-        link.append(grid_line(f'line_y_{index}', GRID_LINE_WIDTH, length, offset, 0.0))
+        along_x = GridLine(size_x=length, size_y=GRID_LINE_WIDTH, x=0.0, y=offset)
+        along_y = GridLine(size_x=GRID_LINE_WIDTH, size_y=length, x=offset, y=0.0)
+        link.append(make_grid_line(f'line_x_{index}', along_x))
+        link.append(make_grid_line(f'line_y_{index}', along_y))
     return model
 
 
@@ -136,23 +155,38 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def main() -> None:
-    """Read the base world, add the camera and the grid, switch shadows off, write the copy."""
-    args = parse_arguments()
-    if not SAFE_PATH.fullmatch(args.frames):
-        raise SystemExit(f'make_video_world.py: the frames folder {args.frames!r} may contain '
+def check_frames_path(path: str) -> None:
+    """Reject characters that Gazebo's shell could interpret when creating the folder."""
+    if not SAFE_PATH.fullmatch(path):
+        raise SystemExit(f'make_video_world.py: the frames folder {path!r} may contain '
                          'only letters, digits and _ . / -')
+
+
+def read_world(path: str) -> ET.Element:
+    """Read the SDF document that holds the simulation test's world."""
     try:
-        tree = ET.parse(args.base_world)
+        return ET.parse(path).getroot()
     except (OSError, ET.ParseError) as error:
-        raise SystemExit(f'make_video_world.py: {args.base_world}: {error}')
-    world = tree.getroot().find('world')
+        raise SystemExit(f'make_video_world.py: {path}: {error}')
+
+
+def prepare_world(document: ET.Element, frames_dir: str, camera: CameraSettings) -> None:
+    """Add the recording camera and visual grid without changing the physics."""
+    world = document.find('world')
     if world is None:
-        raise SystemExit(f'make_video_world.py: {args.base_world} has no <world>')
+        raise SystemExit('make_video_world.py: the SDF document has no <world>')
     disable_shadows(world)
-    world.append(grid_model())
-    world.append(camera_model(args.frames, args.width, args.height, args.rate))
-    tree.write(args.output_world, encoding='unicode', xml_declaration=False)
+    world.append(make_grid_model())
+    world.append(make_camera_model(frames_dir, camera))
+
+
+def main() -> None:
+    """Check the recording path and write the copy of the world for Gazebo."""
+    args = parse_arguments()
+    check_frames_path(args.frames)
+    document = read_world(args.base_world)
+    prepare_world(document, args.frames, CameraSettings(args.width, args.height, args.rate))
+    ET.ElementTree(document).write(args.output_world, encoding='unicode', xml_declaration=False)
 
 
 if __name__ == '__main__':

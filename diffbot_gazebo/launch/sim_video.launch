@@ -1,15 +1,13 @@
 <launch>
-    <!-- For the video recorder (scripts/record_drive_video.sh): the robot in Gazebo without a GUI,
-         with its controllers from diffbot_control, like test/sim_drive.launch, but on the world
-         with the video camera and with extra arguments for the Gazebo server, such as lockstep.
-         diffbot_view.launch can't pass such arguments on, so this file spawns the robot itself,
-         at the same pose -->
+    <!-- record_drive_video.sh launches the robot with the camera world. empty_world.launch
+         starts Gazebo without a GUI and diffbot_control.launch starts the controllers.
+         The spawn pose matches diffbot_view.launch, which doesn't pass extra server arguments. -->
     <arg name="model" default="diffbot" doc="model type [diffbot, remo]"/>
-    <arg name="world_name" doc="world with the video camera (scripts/make_video_world.py)"/>
+    <arg name="world_name" doc="Path to the camera world written by make_video_world.py"/>
     <!-- The recorder uses ports of its own, so it can run next to a simulation or the simulation
          tests -->
-    <arg name="gazebo_port" doc="port of this recording's Gazebo server"/>
-    <arg name="extra_gazebo_args" default="" doc="more arguments for the Gazebo server"/>
+    <arg name="gazebo_port" doc="TCP port number for this recording's Gazebo server"/>
+    <arg name="extra_gazebo_args" default="" doc="Gazebo server options, e.g. the lockstep flag, or an empty string"/>
     <env name="GAZEBO_MASTER_URI" value="http://localhost:$(arg gazebo_port)"/>
 
     <include file="$(find gazebo_ros)/launch/empty_world.launch">
@@ -22,8 +20,11 @@
          simulated IMU's Gazebo plugin in Remo's model as there: diffbot_gazebo_plugins' copy of
          gazebo_plugins' IMU plugin, which doesn't run ROS callbacks in Gazebo's physics thread
          (#185) -->
-    <arg name="description_package" default="$(eval find(arg('model') + '_description'))"/>
-    <arg name="urdf_file" default="$(arg description_package)/urdf/$(arg model).urdf.xacro"/>
+    <!-- Append _description to the model name to find the package with that robot's URDF. -->
+    <arg name="description_package" default="$(eval find(arg('model') + '_description'))"
+         doc="Path to the diffbot_description or remo_description package"/>
+    <arg name="urdf_file" default="$(arg description_package)/urdf/$(arg model).urdf.xacro"
+         doc="Path to the model's URDF xacro file"/>
     <param name="diffbot/robot_description"
            command="$(find xacro)/xacro '$(arg urdf_file)' imu_plugin:=libdiffbot_gazebo_ros_imu_sensor.so"/>
     <node name="urdf_spawner" pkg="gazebo_ros" type="spawn_model" respawn="false" output="screen"

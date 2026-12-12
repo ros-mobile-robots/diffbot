@@ -5,66 +5,56 @@ The commands are those of test/test_drive.py, in the same order: 0.2 m/s forward
 stop, then 0.5 rad/s on the spot for 3 s and a stop. This script doesn't check where the robot
 went. It's a new drive for the video, not the test.
 
-Before it drives, it waits until the simulation time advances, the controller listens and the
-camera saves frames, each for a limited wall time, and stops with an error if one of them doesn't
-happen. During the drive, it stops with an error when the simulation time stands still. It
-writes a JSON file with the commands, the drive's simulation and wall times, and how many frames
-the camera had saved when the drive started and when it ended. encode_drive_video.py cuts the
-video with these frame counts.
+1. Wait for simulation time to advance. From the first advance, 30 wall seconds without
+   progress stop the node, including while waiting for the controller and camera.
+2. Wait for odometry, a command listener and new camera frames.
+3. Drive and mark each end of the drive with the simulation time, monotonic time and frame
+   count. encode_drive_video.py reads those marks and the commands from the JSON file.
 
 Usage: drive_for_video.py --frames DIR --pad SECONDS --output DRIVE_JSON
 """
 import argparse
-import json
 import os
 import threading
 import time
-from typing import Any
 from typing import Callable
-from typing import Dict
-from typing import NamedTuple
 
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 import rosgraph
 from rosgraph_msgs.msg import Clock
 import rospy
+from video_drive import ClockWatch
+from video_drive import Drive
+from video_drive import FrameMark
+from video_drive import Motion
+from video_drive import STALL_TIMEOUT
+from video_drive import write_drive
 
 CMD_VEL_TOPIC = '/diffbot/mobile_base_controller/cmd_vel'
 ODOM_TOPIC = '/diffbot/mobile_base_controller/odom'
 CLOCK_TOPIC = '/clock'
 
 # The simulation test's commands: DURATION, FORWARD_VELOCITY, TURN_VELOCITY and COMMAND_RATE in
-# test/test_drive.py, and the second that its stop() waits. The test doesn't import them from
-# here, so it doesn't depend on the recording: change both files together
+# test/test_drive.py, plus STOP_TIME. test/test_drive_for_video.py observes the commands
+# against those values so the simulation test stays independent of the recorder.
 DURATION = 3.0  # s of simulation time
 FORWARD_VELOCITY = 0.2  # m/s
 TURN_VELOCITY = 0.5  # rad/s
 COMMAND_RATE = 20  # Hz
 STOP_TIME = 1.0  # s of simulation time
 
-# How long to wait, in wall time, for each step of the start. With lockstep, the camera slows
-# the simulation down, on a CI runner to about a third of real time
+# Startup has a separate wall time limit for each step.
 SIM_TIME_PARAMETER_TIMEOUT = 60.0  # s, for roslaunch to set /use_sim_time
 CLOCK_TIMEOUT = 120.0  # s, for Gazebo to load the world and advance the simulation time
 CONTROLLER_TIMEOUT = 120.0  # s, for the controller's odometry, as in test_drive.py
 FRAMES_TIMEOUT = 60.0  # s, for the camera's first frames
-# Wall time without a new /clock message after which the drive stops: Gazebo has stopped
-STALL_TIMEOUT = 30.0  # s
+POLL_INTERVAL = 0.1  # s of wall time between readiness and watchdog checks
 # How many new frames show that the camera saves frames
 FIRST_FRAMES = 3
 # Simulation time that the drive waits after the trailing padding, so the video's last frame is
 # never the one the camera may still be writing when the simulation stops
 END_MARGIN = 0.5  # s
-
-
-class Motion(NamedTuple):
-    """A velocity command, sent for duration seconds of simulation time and then stopped."""
-
-    linear_velocity: float  # m/s
-    angular_velocity: float  # rad/s
-    duration: float  # s
-
 
 # test_forward and then test_turn, the order in which unittest runs them
 MOTIONS = (
@@ -73,47 +63,18 @@ MOTIONS = (
 )
 
 
-class FrameMark(NamedTuple):
-    """A moment of the recording: its simulation and wall time (s) and the frames saved so far."""
+def start_watchdog(clock: ClockWatch) -> None:
+    """Start a wall time watchdog so even a blocked simulation sleep can end."""
+    def watch() -> None:
+        """Stop the node if the clock falls silent or repeats the same stamp."""
+        while not rospy.is_shutdown():
+            if clock.stalled():
+                rospy.logerr('Simulation time has not advanced for %.0f s', STALL_TIMEOUT)
+                rospy.signal_shutdown('simulation time stands still')
+                return
+            time.sleep(POLL_INTERVAL)
 
-    sim_time: float
-    wall_time: float
-    frames: int
-
-
-class ClockWatch:
-    """Watch /clock: whether the simulation time advances, and when it stands still."""
-
-    def __init__(self) -> None:
-        self.first_time = -1.0
-        self.latest_time = -1.0
-        self.latest_wall_time = time.monotonic()
-        rospy.Subscriber(CLOCK_TOPIC, Clock, self.on_clock)
-
-    def on_clock(self, msg: Clock) -> None:
-        if self.first_time < 0.0:
-            self.first_time = msg.clock.to_sec()
-        self.latest_time = msg.clock.to_sec()
-        self.latest_wall_time = time.monotonic()
-
-    def advances(self) -> bool:
-        """Return whether the simulation time has advanced since the first /clock message."""
-        return self.latest_time > self.first_time >= 0.0
-
-    def stop_node_when_stalled(self, stall_timeout: float) -> None:
-        """Stop the node when no /clock message arrives for stall_timeout seconds of wall time.
-
-        A stopped Gazebo server stops the simulation time, and rospy's sleep() would then wait
-        forever. Stopping the node makes it raise an exception instead.
-        """
-        def watch() -> None:
-            while not rospy.is_shutdown():
-                if time.monotonic() - self.latest_wall_time > stall_timeout:
-                    rospy.logerr('No /clock message for %.0f s: has Gazebo stopped?',
-                                 stall_timeout)
-                    rospy.signal_shutdown('simulation time stands still')
-                time.sleep(1.0)
-        threading.Thread(target=watch, daemon=True).start()
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def count_frames(frames_dir: str) -> int:
@@ -134,7 +95,7 @@ def wait_until(condition: Callable[[], bool], timeout: float, what: str) -> None
             raise rospy.ROSInterruptException(f'stopped while waiting for {what}')
         if time.monotonic() > deadline:
             raise TimeoutError(f'no {what} within {timeout:.0f} s')
-        time.sleep(0.1)
+        time.sleep(POLL_INTERVAL)
 
 
 def sim_time_is_set() -> bool:
@@ -148,7 +109,7 @@ def sim_time_is_set() -> bool:
 
 def mark(frames_dir: str) -> FrameMark:
     """Return the current simulation and wall time and the number of saved frames."""
-    return FrameMark(rospy.get_time(), time.time(), count_frames(frames_dir))
+    return FrameMark(rospy.get_time(), time.monotonic(), count_frames(frames_dir))
 
 
 def drive(cmd_vel: rospy.Publisher, motion: Motion) -> None:
@@ -170,19 +131,6 @@ def stop(cmd_vel: rospy.Publisher) -> None:
     rospy.sleep(STOP_TIME)
 
 
-def drive_info(start: FrameMark, end: FrameMark, pad: float) -> Dict[str, Any]:
-    """Return what encode_drive_video.py and the video's JSON file need to know of the drive."""
-    return {
-        'topic': CMD_VEL_TOPIC,
-        'command_rate': COMMAND_RATE,
-        'motions': [motion._asdict() for motion in MOTIONS],
-        'stop_time': STOP_TIME,
-        'pad': pad,
-        'start': start._asdict(),
-        'end': end._asdict(),
-    }
-
-
 def parse_arguments() -> argparse.Namespace:
     """Return the command line arguments."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -193,38 +141,58 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def main() -> None:
-    """Wait until the simulation is ready, drive, and write the JSON file."""
-    args = parse_arguments()
+def start_node() -> None:
+    """Start the driver in simulation time and arm the watchdog on clock progress."""
     # rospy reads /use_sim_time only when the node starts. Started before roslaunch has set it,
     # the node would time the commands in wall time
     wait_until(sim_time_is_set, SIM_TIME_PARAMETER_TIMEOUT, '/use_sim_time from roslaunch')
     rospy.init_node('drive_for_video')
     clock = ClockWatch()
+    rospy.Subscriber(CLOCK_TOPIC, Clock, lambda msg: clock.record_stamp(msg.clock.to_sec()))
     wait_until(clock.advances, CLOCK_TIMEOUT, 'advancing simulation time on /clock')
+    start_watchdog(clock)
+
+
+def connect_controller() -> rospy.Publisher:
+    """Wait for odometry and a controller that listens for commands."""
     cmd_vel = rospy.Publisher(CMD_VEL_TOPIC, Twist, queue_size=1)
     rospy.wait_for_message(ODOM_TOPIC, Odometry, timeout=CONTROLLER_TIMEOUT)
     wait_until(lambda: cmd_vel.get_num_connections() > 0, CONTROLLER_TIMEOUT,
                f'controller listening on {CMD_VEL_TOPIC}')
-    first_frames = count_frames(args.frames) + FIRST_FRAMES
-    wait_until(lambda: count_frames(args.frames) >= first_frames, FRAMES_TIMEOUT,
-               f'camera frames in {args.frames}')
-    clock.stop_node_when_stalled(STALL_TIMEOUT)
+    return cmd_vel
 
+
+def wait_for_camera(frames_dir: str) -> None:
+    """Wait for new frames so an idle camera cannot satisfy readiness."""
+    first_frames = count_frames(frames_dir) + FIRST_FRAMES
+    wait_until(lambda: count_frames(frames_dir) >= first_frames, FRAMES_TIMEOUT,
+               f'camera frames in {frames_dir}')
+
+
+def drive_and_measure(cmd_vel: rospy.Publisher, frames_dir: str, pad: float) -> Drive:
+    """Drive the test's motions and measure their times and frame counts."""
     # The robot at rest before the drive, for the video's leading padding
-    rospy.sleep(args.pad)
-    start = mark(args.frames)
+    rospy.sleep(pad)
+    start = mark(frames_dir)
     for motion in MOTIONS:
         drive(cmd_vel, motion)
         stop(cmd_vel)
-    end = mark(args.frames)
-    rospy.sleep(args.pad + END_MARGIN)
+    end = mark(frames_dir)
+    rospy.sleep(pad + END_MARGIN)
     rospy.loginfo('Drove %.1f s of simulation time in %.1f s of wall time, the camera saved '
                   '%d frames', end.sim_time - start.sim_time, end.wall_time - start.wall_time,
                   end.frames - start.frames)
-    with open(args.output, 'w') as output:
-        json.dump(drive_info(start, end, args.pad), output, indent=2)
-        output.write('\n')
+    return Drive(CMD_VEL_TOPIC, COMMAND_RATE, MOTIONS, STOP_TIME, pad, start, end)
+
+
+def main() -> None:
+    """Wait until the simulation is ready, drive and write the measurements."""
+    args = parse_arguments()
+    start_node()
+    cmd_vel = connect_controller()
+    wait_for_camera(args.frames)
+    result = drive_and_measure(cmd_vel, args.frames, args.pad)
+    write_drive(args.output, result)
 
 
 if __name__ == '__main__':
