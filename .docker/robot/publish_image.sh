@@ -19,8 +19,9 @@
 #   2. Ask the registry whether the version and noetic exist. Only a first publication may
 #      create the package first, under the tag first-publication.
 #   3. Publish the version, unless it exists: copy both images, combine them under the tag
-#      <version>-index, check that index, and then give its digest the version's tag.
-#   4. Check the version, the one just published or the one that existed.
+#      <version>-index, check that this index holds exactly the two copies, and then give its
+#      digest the version's tag.
+#   4. Reuse the version if it exists: check its index, without a write.
 #   5. Move noetic to the version if noetic is missing or at an earlier commit.
 #   6. Write what was published to the job summary.
 set -euo pipefail
@@ -28,6 +29,11 @@ set -euo pipefail
 readonly REVISION=org.opencontainers.image.revision
 readonly DESCRIPTION_KEY=org.opencontainers.image.description
 readonly INDEX_TYPE=application/vnd.oci.image.index.v1+json
+readonly ARCHITECTURES=(amd64 arm64)
+# What the registry says about a tag (read_tag_state)
+readonly PRESENT=present MISSING=missing UNREADABLE=unreadable
+# What happens to noetic, by its commit and this version's commit (noetic_decision)
+readonly MOVE=move STAY=stay SAME=same
 # A read that gives neither present nor missing is tried this often, with this pause between
 readonly READ_TRIES=3
 readonly READ_PAUSE=15 # s
@@ -36,24 +42,27 @@ readonly READ_PAUSE=15 # s
 image='' commit='' archives='' version=''
 # A temporary folder for the digests of the copies, removed at the exit
 work=''
-# The options of skopeo's writes and reads (registry_options)
+# The options of skopeo's writes and reads (set_registry_options)
 copy_options=()
 read_options=()
-# The images' description, from their label (step 1)
+# The images' description, from the amd64 archive's label (step 1)
 description=''
 # What the registry said about the version and noetic (step 2)
 version_state='' noetic_state=''
-# The checked index of the version, and its digest (step 4)
-index_raw='' index=''
+# The digest of each architecture's copy, by architecture (step 3)
+declare -A copied_digests=()
+# The checked index of the version: its JSON and its digest (steps 3 and 4)
+index_raw='' index_digest=''
 
-usage() {
+print_usage() {
   echo "Usage: $0 <image> <commit> <archive folder>"
 }
 
 # skopeo copies each archive with OCI manifests: only then can the combined index carry
 # annotations. Docker's own push from its classic image store would send Docker's format.
-# skopeo also asks the registry whether a tag exists (state), with the same login as the copies.
-registry_options() {
+# skopeo also asks the registry whether a tag exists (read_tag_state), with the same login as the
+# copies.
+set_registry_options() {
   local auth_file=${DOCKER_CONFIG:-$HOME/.docker}/config.json
   copy_options=(--format oci)
   read_options=()
@@ -72,13 +81,13 @@ fail() {
   exit 1
 }
 
-archive_of() {
+print_archive_path() {
   echo "$archives/robot-image-$1/robot-image.tar.gz"
 }
 
 # The sha256 digest of a tag or digest reference. A missing or malformed digest stops the job, so
 # that two missing digests never compare as equal.
-digest_of() {
+read_digest() {
   local digest
   if ! digest=$(docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' |
     jq -er '.digest | strings | select(test("^sha256:[0-9a-f]{64}\\z"))'); then
@@ -87,208 +96,319 @@ digest_of() {
   echo "$digest"
 }
 
-# The images in an index, without attestations: one "<digest> <os>/<architecture>" per line
-images_of() {
+read_index_raw() {
+  docker buildx imagetools inspect "$1" --raw
+}
+
+# The images in an index, without attestations: one "<digest> <os>/<architecture>" per line,
+# in the index's order
+list_index_images() {
   jq -r '.manifests[]
     | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest")
     | "\(.digest) \(.platform.os)/\(.platform.architecture)"' <<<"$1"
 }
 
-# Step 1. Each archive must hold the image for its architecture, built from this commit, with the
-# description of the other archive. The first archive's description is kept in description.
+# Step 1. The checks of an archive's image config. Each value is compared inside jq, so that a
+# label with a line feed at its end never matches: Bash's $( ) would remove that line feed.
+
+read_archive_config() {
+  skopeo inspect --config "docker-archive:$(print_archive_path "$1")"
+}
+
+# The description label of the amd64 archive, which both archives must carry
+read_images_description() {
+  read_archive_config amd64 |
+    jq -er --arg key "$DESCRIPTION_KEY" '.config.Labels[$key] | strings | select(length > 0)' ||
+    fail "robot-image-amd64 has no description label"
+}
+
+check_archive_platform() {
+  local architecture=$1 config=$2
+  jq -e --arg platform "linux/$architecture" '"\(.os)/\(.architecture)" == $platform' \
+    <<<"$config" > /dev/null ||
+    fail "robot-image-$architecture holds an image for $(jq -c '[.os, .architecture]' <<<"$config"), not linux/$architecture"
+}
+
+check_archive_revision() {
+  local architecture=$1 config=$2
+  jq -e --arg label "$REVISION" --arg commit "$commit" '.config.Labels[$label] == $commit' \
+    <<<"$config" > /dev/null ||
+    fail "robot-image-$architecture has the revision $(jq -c --arg label "$REVISION" '.config.Labels[$label]' <<<"$config"), not $commit"
+}
+
+check_archive_description() {
+  local architecture=$1 config=$2
+  jq -e --arg key "$DESCRIPTION_KEY" --arg description "$description" \
+    '.config.Labels[$key] == $description' <<<"$config" > /dev/null ||
+    fail "robot-image-$architecture has another description than robot-image-amd64"
+}
+
+# Step 1, the runner of the archive's checks
 check_archive() {
-  local config found label
-  config=$(skopeo inspect --config "docker-archive:$(archive_of "$1")")
-  found=$(jq -r --arg label "$REVISION" '"\(.os)/\(.architecture) \(.config.Labels[$label] // "")"' <<<"$config")
-  if [ "$found" != "linux/$1 $commit" ]; then
-    fail "robot-image-$1 holds $found, not linux/$1 $commit"
-  fi
-  label=$(jq -r --arg key "$DESCRIPTION_KEY" '.config.Labels[$key] // ""' <<<"$config")
-  if [ -z "$label" ]; then
-    fail "robot-image-$1 has no description label"
-  elif [ -z "$description" ]; then
-    description=$label
-  elif [ "$label" != "$description" ]; then
-    fail "robot-image-$1 has another description than the other archive: $label"
+  local architecture=$1 config
+  config=$(read_archive_config "$architecture")
+  check_archive_platform "$architecture" "$config"
+  check_archive_revision "$architecture" "$config"
+  check_archive_description "$architecture" "$config"
+}
+
+# Step 2. A refusal of the registry: why the registry refused the read of a tag, or status 1 for
+# an error that is no refusal. Each refusal is recognized by the text that skopeo prints for it:
+#   denied, unauthorized   The registry denies the request for this tag's manifest.
+#   name unknown           The registry doesn't know the repository.
+#   token 403              The registry's token service refuses a token.
+# Each means that this job can't see the package, which only the first publication may answer
+# with a write (read_tag_states).
+print_refusal_reason() {
+  local error=$1 manifest_request=$2
+  if grep -q -F "$manifest_request: denied" <<<"$error"; then
+    echo "the registry denies the read"
+  elif grep -q -F "$manifest_request: unauthorized" <<<"$error"; then
+    echo "the registry wants another login"
+  elif grep -q -F "$manifest_request: name unknown" <<<"$error"; then
+    echo "the registry doesn't know the repository"
+  elif grep -q -F "Requesting bearer token: invalid status code from registry 403 (Forbidden)" \
+    <<<"$error"; then
+    echo "the token service refuses a token (403)"
+  else
+    return 1
   fi
 }
 
-# Step 2. What the registry says about a tag, <image>:<tag>:
-#   present      The registry returned the tag's manifest.
-#   missing      The registry answered the request for this tag's manifest with its error code
+# Step 2. What the registry says about a tag, <image>:<tag>: PRESENT, MISSING or UNREADABLE.
+#   PRESENT      The registry returned the tag's manifest.
+#   MISSING      The registry answered the request for this tag's manifest with its error code
 #                MANIFEST_UNKNOWN, which skopeo prints as "manifest unknown". Only this answer
 #                counts. Other failures can read alike: a login helper that isn't installed and a
 #                token service that answers 404 both print "not found", and neither says anything
 #                about the tag.
-#   unreadable   The registry itself refuses: it denies the request for this tag's manifest
-#                (DENIED, UNAUTHORIZED), it doesn't know the repository (NAME_UNKNOWN), or its
-#                token service answers 403. Each means that this job can't see the package,
-#                which only the first publication may answer with a write (see below). The
-#                refusal and the tag go to stderr, so that the job's log says which one it was.
-# Each answer is recognized by the text that skopeo prints for it, with this tag and repository
-# in it. A text that skopeo words differently one day is none of them, and the job stops.
-# A read that gives neither present nor missing is tried READ_TRIES times. After that, an error
-# that is not unreadable stops the job: a failed login, a file that can't be read, an error of
-# the token service or of the connection. The version and noetic are written only after both
-# read as present or missing.
-state() {
-  local reference=$1 error="" try refusal
+#   UNREADABLE   The registry refuses (print_refusal_reason). The refusal and the tag go to
+#                stderr, so that the job's log says which one it was.
+# The texts that skopeo prints carry this tag and repository. A text that skopeo words
+# differently one day is none of them, and the job stops. A read that gives neither PRESENT nor
+# MISSING is tried READ_TRIES times. After that, an error that is no refusal stops the job: a
+# failed login, a file that can't be read, an error of the token service or of the connection.
+read_tag_state() {
+  local reference=$1 error='' try reason
   local repository=${reference%:*} tag=${reference##*:}
   local manifest_request="reading manifest $tag in $repository"
-  # Each refusal as skopeo prints it, then what it means, separated by a |
-  local refusals=(
-    "$manifest_request: denied|the registry denies the read"
-    "$manifest_request: unauthorized|the registry wants another login"
-    "$manifest_request: name unknown|the registry doesn't know the repository"
-    "Requesting bearer token: invalid status code from registry 403 (Forbidden)|the token service refuses a token (403)"
-  )
   for ((try = 1; try <= READ_TRIES; try++)); do
     if [ "$try" -gt 1 ]; then
       sleep "$READ_PAUSE"
     fi
-    if error=$(skopeo inspect --raw "${read_options[@]}" "docker://$reference" 2>&1 >/dev/null); then
-      echo present
+    if error=$(skopeo inspect --raw "${read_options[@]}" "docker://$reference" 2>&1 > /dev/null); then
+      echo "$PRESENT"
       return
     fi
     if grep -q -F "$manifest_request: manifest unknown" <<<"$error"; then
-      echo missing
+      echo "$MISSING"
       return
     fi
   done
-  for refusal in "${refusals[@]}"; do
-    if grep -q -F "${refusal%%|*}" <<<"$error"; then
-      echo "$reference: ${refusal#*|}" >&2
-      echo unreadable
-      return
-    fi
-  done
+  if reason=$(print_refusal_reason "$error" "$manifest_request"); then
+    echo "$reference: $reason" >&2
+    echo "$UNREADABLE"
+    return
+  fi
   echo "$error" >&2
   exit 1
 }
 
-# Step 2, the reads of both tags. A package that doesn't exist yet may be unreadable instead of
-# missing. Only a run with FIRST_PUBLICATION=true, with both tags unreadable, creates the package:
-# under the tag first-publication, which nothing else uses, from the amd64 archive that step 1
-# checked. Then both tags must read as present or missing.
-read_tags() {
-  version_state=$(state "$version")
-  noetic_state=$(state "$image:noetic")
-  if [ "$version_state" != unreadable ] && [ "$noetic_state" != unreadable ]; then
-    return
-  fi
-  if [ "${FIRST_PUBLICATION:-}" = true ] && [ "$version_state" = unreadable ] &&
-    [ "$noetic_state" = unreadable ]; then
-    echo "First publication: the registry doesn't let this job read $image. Creating it."
-    skopeo copy "${copy_options[@]}" "docker-archive:$(archive_of amd64)" \
-      "docker://$image:first-publication"
-    version_state=$(state "$version")
-    noetic_state=$(state "$image:noetic")
-  fi
-  if [ "$version_state" = unreadable ] || [ "$noetic_state" = unreadable ]; then
+# Step 2. Sets version_state and noetic_state
+read_tag_states() {
+  version_state=$(read_tag_state "$version")
+  noetic_state=$(read_tag_state "$image:noetic")
+}
+
+# Step 2. A package that doesn't exist yet may be unreadable instead of missing. Only a run with
+# FIRST_PUBLICATION=true, with both tags unreadable, may create the package.
+first_publication_is_allowed() {
+  [ "${FIRST_PUBLICATION:-}" = true ] && [ "$version_state" = "$UNREADABLE" ] &&
+    [ "$noetic_state" = "$UNREADABLE" ]
+}
+
+# Step 2. The first publication: the amd64 image that step 1 checked, under the tag
+# first-publication, which nothing else uses
+create_first_package() {
+  echo "First publication: the registry doesn't let this job read $image. Creating it."
+  skopeo copy "${copy_options[@]}" "docker-archive:$(print_archive_path amd64)" \
+    "docker://$image:first-publication"
+}
+
+check_tags_are_readable() {
+  if [ "$version_state" = "$UNREADABLE" ] || [ "$noetic_state" = "$UNREADABLE" ]; then
     fail "The registry doesn't let this job read $version or $image:noetic"
   fi
 }
 
-# Steps 3 and 4. An index of the version must be an OCI index for this commit, with the images'
-# description and exactly one image per architecture, each built for its platform from this
-# commit. Keeps the checked index in index_raw.
-check_index() {
-  local reference=$1 raw found image_digest platform
-  raw=$(docker buildx imagetools inspect "$reference" --raw)
-  found=$(jq -r --arg label "$REVISION" '"\(.mediaType) \(.annotations[$label] // "")"' <<<"$raw")
-  if [ "$found" != "$INDEX_TYPE $commit" ]; then
-    fail "$reference is $found, not an OCI index for $commit"
-  fi
-  found=$(jq -r --arg key "$DESCRIPTION_KEY" '.annotations[$key] // ""' <<<"$raw")
-  if [ "$found" != "$description" ]; then
-    fail "$reference lacks the images' description"
-  fi
-  found=$(images_of "$raw" | cut -d' ' -f2 | sort | paste -sd' ')
-  if [ "$found" != "linux/amd64 linux/arm64" ]; then
-    fail "$reference has the images $found, not linux/amd64 linux/arm64"
-  fi
-  while read -r image_digest platform; do
-    found=$(docker buildx imagetools inspect "$image@$image_digest" --format '{{json .Image}}' |
-      jq -r --arg label "$REVISION" '"\(.os)/\(.architecture) \(.config.Labels[$label] // "")"')
-    if [ "$found" != "$platform $commit" ]; then
-      fail "$reference's $platform entry holds an image for $found, not $platform $commit"
-    fi
-  done < <(images_of "$raw")
-  index_raw=$raw
+# Steps 3 and 4. The checks of an index of the version: an OCI index for this commit, with the
+# images' description and exactly one image per architecture, each built for its platform from
+# this commit. Each check takes the index's reference and its JSON.
+
+check_index_type_and_revision() {
+  jq -e --arg type "$INDEX_TYPE" --arg label "$REVISION" --arg commit "$commit" \
+    '.mediaType == $type and .annotations[$label] == $commit' <<<"$2" > /dev/null ||
+    fail "$1 is $(jq -c --arg label "$REVISION" '[.mediaType, .annotations[$label]]' <<<"$2"), not an OCI index for $commit"
 }
 
-# Step 3. The version's tag goes only to an index that passed check_index
+check_index_description() {
+  jq -e --arg key "$DESCRIPTION_KEY" --arg description "$description" \
+    '.annotations[$key] == $description' <<<"$2" > /dev/null ||
+    fail "$1 lacks the images' description"
+}
+
+check_index_platforms() {
+  local platforms
+  platforms=$(list_index_images "$2" | cut -d' ' -f2 | LC_ALL=C sort | paste -sd' ')
+  if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
+    fail "$1 has the images $platforms, not linux/amd64 linux/arm64"
+  fi
+}
+
+check_index_images() {
+  local image_digest platform config
+  while read -r image_digest platform; do
+    config=$(docker buildx imagetools inspect "$image@$image_digest" --format '{{json .Image}}')
+    jq -e --arg platform "$platform" --arg label "$REVISION" --arg commit "$commit" \
+      '"\(.os)/\(.architecture)" == $platform and .config.Labels[$label] == $commit' \
+      <<<"$config" > /dev/null ||
+      fail "$1's $platform entry holds an image for $(jq -c --arg label "$REVISION" '[.os, .architecture, .config.Labels[$label]]' <<<"$config"), not $platform $commit"
+  done < <(list_index_images "$2")
+}
+
+# Steps 3 and 4, the runner of the index's checks
+check_index() {
+  check_index_type_and_revision "$1" "$2"
+  check_index_description "$1" "$2"
+  check_index_platforms "$1" "$2"
+  check_index_images "$1" "$2"
+}
+
+# Step 3. A new index must hold the two images that this run copied, each under its platform.
+# The staging tag can be read back from another run's write: the digests tell the two apart.
+check_index_holds_the_copies() {
+  local expected found
+  expected=$(printf '%s linux/amd64\n%s linux/arm64\n' "${copied_digests[amd64]}" \
+    "${copied_digests[arm64]}" | LC_ALL=C sort)
+  found=$(list_index_images "$2" | LC_ALL=C sort)
+  if [ "$found" != "$expected" ]; then
+    fail "$1 doesn't hold the two images that this run copied: $(paste -sd' ' <<<"$found")"
+  fi
+}
+
+# Step 3. Copy one archive to the tag of its architecture, and keep the copy's digest
+copy_archive() {
+  local architecture=$1 digest
+  skopeo copy "${copy_options[@]}" --digestfile "$work/$architecture" \
+    "docker-archive:$(print_archive_path "$architecture")" "docker://$version-$architecture"
+  digest=$(< "$work/$architecture")
+  if ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    fail "skopeo reports no sha256 digest for the $architecture copy"
+  fi
+  copied_digests[$architecture]=$digest
+}
+
+# Give a digest of the image a tag, and check that the tag points to that digest
+tag_digest() {
+  local tag_reference=$1 digest=$2
+  docker buildx imagetools create --tag "$tag_reference" "$image@$digest"
+  if [ "$(read_digest "$tag_reference")" != "$digest" ]; then
+    fail "$tag_reference doesn't point to $digest"
+  fi
+}
+
+# Step 3. The version's tag goes only to an index that holds the two copies and passed check_index
 publish_version() {
-  local arch candidate tagged sources=()
-  for arch in amd64 arm64; do
-    skopeo copy "${copy_options[@]}" --digestfile "$work/$arch" \
-      "docker-archive:$(archive_of "$arch")" "docker://$version-$arch"
-    sources+=("$image@$(cat "$work/$arch")")
+  local architecture candidate candidate_raw
+  for architecture in "${ARCHITECTURES[@]}"; do
+    copy_archive "$architecture"
   done
   docker buildx imagetools create --tag "$version-index" \
     --annotation "index:$DESCRIPTION_KEY=$description" \
     --annotation "index:$REVISION=$commit" \
-    "${sources[@]}"
-  candidate=$(digest_of "$version-index")
-  check_index "$image@$candidate"
-  docker buildx imagetools create --tag "$version" "$image@$candidate"
-  tagged=$(digest_of "$version")
-  if [ "$tagged" != "$candidate" ]; then
-    fail "$version doesn't point to the checked index $candidate"
-  fi
-  index=$candidate
+    "$image@${copied_digests[amd64]}" "$image@${copied_digests[arm64]}"
+  candidate=$(read_digest "$version-index")
+  candidate_raw=$(read_index_raw "$image@$candidate")
+  check_index "$image@$candidate" "$candidate_raw"
+  check_index_holds_the_copies "$image@$candidate" "$candidate_raw"
+  tag_digest "$version" "$candidate"
+  index_digest=$candidate index_raw=$candidate_raw
 }
 
-promote() {
-  local moved
-  docker buildx imagetools create --tag "$image:noetic" "$image@$index"
-  moved=$(digest_of "$image:noetic")
-  if [ "$moved" != "$index" ]; then
-    fail "$image:noetic doesn't point to $index"
+# Step 4. A version that exists is checked and reused, never written again
+reuse_version() {
+  echo "$version is published already: reusing it, unchanged"
+  index_digest=$(read_digest "$version")
+  index_raw=$(read_index_raw "$image@$index_digest")
+  check_index "$image@$index_digest" "$index_raw"
+}
+
+# Step 5. noetic's commit, from its index's annotation: the full ID of a commit of this
+# repository's history, not of a tag or any other object, and nothing after the 40 digits
+read_noetic_commit() {
+  local noetic_raw noetic_commit
+  noetic_raw=$(read_index_raw "$image:noetic")
+  if ! noetic_commit=$(jq -er --arg label "$REVISION" \
+    '.annotations[$label] | strings | select(test("^[0-9a-f]{40}\\z"))' <<<"$noetic_raw") ||
+    [ "$(git cat-file -t "$noetic_commit" 2> /dev/null || true)" != commit ]; then
+    fail "$image:noetic has the commit annotation $(jq -c --arg label "$REVISION" '.annotations[$label]' <<<"$noetic_raw"), which isn't a commit of this repository"
   fi
+  echo "$noetic_commit"
+}
+
+# Step 5. MOVE if noetic's commit is earlier than this one, STAY if it is later, SAME if it is this
+# one. Commits that are neither before nor after each other stop the job.
+noetic_decision() {
+  local noetic_commit=$1
+  if [ "$noetic_commit" = "$commit" ]; then
+    echo "$SAME"
+  elif git merge-base --is-ancestor "$noetic_commit" "$commit"; then
+    echo "$MOVE"
+  elif git merge-base --is-ancestor "$commit" "$noetic_commit"; then
+    echo "$STAY"
+  else
+    fail "$image:noetic has the commit $noetic_commit, which isn't before or after $commit in git history"
+  fi
+}
+
+move_noetic_to_the_version() {
+  tag_digest "$image:noetic" "$index_digest"
   echo "$image:noetic is now $version"
 }
 
-# Step 5. Move noetic to this version only forward: from the commit it has now to a later one.
-# Its commit has to be the full ID of a commit of this repository's history, not of a tag or any
-# other object, or noetic stays.
-move_noetic() {
-  local current noetic_digest
-  if [ "$noetic_state" = missing ]; then
-    promote
+# Step 5. noetic moves only forward: from the commit it has now to a later one
+update_noetic() {
+  local noetic_commit decision
+  if [ "$noetic_state" = "$MISSING" ]; then
+    move_noetic_to_the_version
     return
   fi
-  current=$(docker buildx imagetools inspect "$image:noetic" --raw |
-    jq -r --arg label "$REVISION" '.annotations[$label] // ""')
-  if ! [[ $current =~ ^[0-9a-f]{40}$ ]] ||
-    [ "$(git cat-file -t "$current" 2> /dev/null || true)" != commit ]; then
-    fail "$image:noetic has the commit annotation '$current', which isn't a commit of this repository"
-  elif [ "$current" = "$commit" ]; then
-    noetic_digest=$(digest_of "$image:noetic")
-    if [ "$noetic_digest" != "$index" ]; then
-      fail "$image:noetic has the commit $commit, but not the digest $index"
-    fi
-    echo "$image:noetic is $version already"
-  elif git merge-base --is-ancestor "$current" "$commit"; then
-    promote
-  elif git merge-base --is-ancestor "$commit" "$current"; then
-    echo "$image:noetic stays at the later commit $current"
-  else
-    fail "$image:noetic has the commit $current, which isn't before or after $commit in git history"
-  fi
+  noetic_commit=$(read_noetic_commit)
+  decision=$(noetic_decision "$noetic_commit")
+  case "$decision" in
+    "$MOVE") move_noetic_to_the_version ;;
+    "$STAY") echo "$image:noetic stays at the later commit $noetic_commit" ;;
+    "$SAME")
+      if [ "$(read_digest "$image:noetic")" != "$index_digest" ]; then
+        fail "$image:noetic has the commit $commit, but not the digest $index_digest"
+      fi
+      echo "$image:noetic is $version already"
+      ;;
+    *) fail "No decision for $image:noetic: $decision" ;;
+  esac
 }
 
-# Step 6. What was published, from the index that step 4 checked
+# Step 6. What was published, from the index that step 3 or 4 checked
 write_summary() {
   local image_digest platform
   {
     echo "| Published | |"
     echo "|:--|:--|"
     echo "| Version | \`$version\` |"
-    echo "| Index | \`$image@$index\` |"
+    echo "| Index | \`$image@$index_digest\` |"
     while read -r image_digest platform; do
       echo "| $platform | \`$image_digest\` |"
-    done < <(images_of "$index_raw")
+    done < <(list_index_images "$index_raw")
     echo "| Commit | \`$commit\` |"
     if [ -n "${GITHUB_RUN_ID:-}" ]; then
       echo "| Run | $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID |"
@@ -298,30 +418,34 @@ write_summary() {
 
 main() {
   if [ "$#" -ne 3 ]; then
-    usage >&2
+    print_usage >&2
     exit 2
   fi
   image=$1 commit=$2 archives=$3
   version=$image:noetic-$commit
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  registry_options
-  # 1. Both archives before any write, also before a first publication
+  set_registry_options
+  # Step 1, check both archives: before any write, also before a first publication
+  description=$(read_images_description)
   check_archive amd64
   check_archive arm64
-  # 2.
-  read_tags
-  # 3. and 4.
-  if [ "$version_state" = present ]; then
-    echo "$version is published already: reusing it, unchanged"
-    index=$(digest_of "$version")
-    check_index "$image@$index"
-  else
-    publish_version
+  # Step 2, read the tags, again after a first publication
+  read_tag_states
+  if first_publication_is_allowed; then
+    create_first_package
+    read_tag_states
   fi
-  # 5.
-  move_noetic
-  # 6.
+  check_tags_are_readable
+  # Steps 3 and 4, publish the version, or reuse it
+  case "$version_state" in
+    "$MISSING") publish_version ;;
+    "$PRESENT") reuse_version ;;
+    *) fail "No step for the answer '$version_state' about $version" ;;
+  esac
+  # Step 5, move noetic forward
+  update_noetic
+  # Step 6, the summary
   write_summary
 }
 
