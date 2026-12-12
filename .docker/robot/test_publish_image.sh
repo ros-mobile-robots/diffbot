@@ -19,8 +19,9 @@
 #      expect.
 #   2. Write the stand-ins and a login file to a temporary folder, and put the stand-ins first
 #      on PATH.
-#   3. Run each test: it chooses the registry's answers and the archives' content, runs
-#      publish_image.sh, and compares the script's exit code and its writes with the expected ones.
+#   3. Check that the stand-ins reject unexpected calls. For each publication, choose the
+#      registry's answers and the archives' content, run publish_image.sh, and compare the
+#      script's exit code and its writes with the expected ones.
 #   4. Print which tests failed, and exit with 1 if one did.
 set -euo pipefail
 
@@ -58,7 +59,7 @@ run_history_git() {
 }
 
 create_commit() {
-  run_history_git commit -q --allow-empty -m "$1"
+  run_history_git commit -q --allow-empty -m "$1" || return "$?"
   run_history_git rev-parse HEAD
 }
 
@@ -114,27 +115,13 @@ write_skopeo_stand_in() {
   cat > "$work/bin/skopeo" <<'STAND_IN'
 #!/usr/bin/env bash
 set -euo pipefail
-last=${*: -1}
 fail_like_skopeo() {
-  echo "time=\"2026-11-18T10:38:22Z\" level=fatal msg=\"Error parsing image name \\\"$last\\\": $1\"" >&2
+  echo "time=\"2026-11-18T10:38:22Z\" level=fatal msg=\"Error parsing image name \\\"$source_image\\\": $1\"" >&2
   exit 1
 }
 reject_unexpected_call() {
   echo "unexpected: skopeo $*" >> "$WRITES"
   exit 90
-}
-# True if an option and its value are two arguments of their own, one after the other:
-# has_option <option> <value> <the call's arguments...>
-has_option() {
-  local option=$1 value=$2
-  shift 2
-  while [ $# -gt 1 ]; do
-    if [ "$1" = "$option" ] && [ "$2" = "$value" ]; then
-      return 0
-    fi
-    shift
-  done
-  return 1
 }
 # The architecture of an archive named by its exact path, or nothing
 read_archive_architecture() {
@@ -143,14 +130,14 @@ read_archive_architecture() {
     "docker-archive:$ARCHIVES/robot-image-arm64/robot-image.tar.gz") echo arm64 ;;
   esac
 }
-if [ "$1 $2" = "inspect --raw" ]; then
-  has_option --authfile "$AUTH_FILE" "$@" || reject_unexpected_call "$@"
-  case "$last" in
+if [[ $# -eq 5 && $1 == inspect && $2 == --raw && $3 == --authfile && $4 == "$AUTH_FILE" ]]; then
+  source_image=$5
+  case "$source_image" in
     "docker://$VERSION") answer=$VERSION_ANSWER once=$VERSION_ANSWER_ONCE_THE_PACKAGE_EXISTS ;;
     "docker://$IMAGE:noetic") answer=$NOETIC_ANSWER once=$NOETIC_ANSWER_ONCE_THE_PACKAGE_EXISTS ;;
     *) reject_unexpected_call "$@" ;;
   esac
-  reference=${last#docker://}
+  reference=${source_image#docker://}
   repository=${reference%:*} tag=${reference##*:}
   # A first publication creates the package. From then on the registry can answer differently.
   if [ -n "$once" ] && grep -q -F ":first-publication" "$WRITES"; then
@@ -179,8 +166,8 @@ if [ "$1 $2" = "inspect --raw" ]; then
     login_file_unreadable)
       fail_like_skopeo "getting username and password: 1 error occurred:\\n\\t* reading JSON file \\\"$AUTH_FILE\\\": open $AUTH_FILE: permission denied\\n\\n" ;;
   esac
-elif [ "$1 $2" = "inspect --config" ]; then
-  case "$(read_archive_architecture "$last")" in
+elif [[ $# -eq 3 && $1 == inspect && $2 == --config ]]; then
+  case "$(read_archive_architecture "$3")" in
     amd64) platform=$AMD64_ARCHIVE_PLATFORM archive_commit=$AMD64_ARCHIVE_COMMIT
       description=$AMD64_ARCHIVE_DESCRIPTION ;;
     arm64) platform=$ARM64_ARCHIVE_PLATFORM archive_commit=$ARM64_ARCHIVE_COMMIT
@@ -193,32 +180,34 @@ elif [ "$1 $2" = "inspect --config" ]; then
       config: {Labels: ({"org.opencontainers.image.revision": $commit,
                          "org.opencontainers.image.description": $description}
                         | with_entries(select(.value != "")))}}'
-elif [ "$1" = copy ]; then
-  has_option --format oci "$@" || reject_unexpected_call "$@"
-  has_option --dest-authfile "$AUTH_FILE" "$@" || reject_unexpected_call "$@"
-  architecture=$(read_archive_architecture "${*: -2:1}")
-  case "$architecture $last" in
-    "amd64 docker://$VERSION-amd64" | "arm64 docker://$VERSION-arm64" | \
-      "amd64 docker://$IMAGE:first-publication") ;;
-    *) reject_unexpected_call "$@" ;;
-  esac
+elif [[ ( $# -eq 7 || $# -eq 9 ) && $1 == copy && $2 == --format && $3 == oci &&
+        $4 == --dest-authfile && $5 == "$AUTH_FILE" ]]; then
+  if [ "$#" -eq 7 ]; then
+    architecture=$(read_archive_architecture "$6")
+    destination=$7
+    [[ $architecture == amd64 && $destination == "docker://$IMAGE:first-publication" ]] ||
+      reject_unexpected_call "$@"
+  else
+    [[ $6 == --digestfile && -n $7 ]] || reject_unexpected_call "$@"
+    architecture=$(read_archive_architecture "$8")
+    destination=$9
+    [[ -n $architecture && $destination == "docker://$VERSION-$architecture" ]] ||
+      reject_unexpected_call "$@"
+  fi
   # A copy of the arm64 image fails while the file ARM64_COPY_FAILURES counts more than 0
   if [ "$architecture" = arm64 ] && [ "$(cat "$ARM64_COPY_FAILURES" 2> /dev/null || echo 0)" -gt 0 ]; then
     echo $(($(cat "$ARM64_COPY_FAILURES") - 1)) > "$ARM64_COPY_FAILURES"
     echo 'time="2026-11-23T11:40:00Z" level=fatal msg="writing blob: connection reset by peer"' >&2
     exit 1
   fi
-  echo "copy robot-image-$architecture ${last#docker://}" >> "$WRITES"
+  echo "copy robot-image-$architecture ${destination#docker://}" >> "$WRITES"
   # The digest of the copied image, as the registry would report it for this architecture
-  while [ $# -gt 0 ]; do
-    if [ "$1" = --digestfile ]; then
-      case "$architecture" in
-        amd64) echo "$AMD64_DIGEST" > "$2" ;;
-        arm64) echo "$ARM64_DIGEST" > "$2" ;;
-      esac
-    fi
-    shift
-  done
+  if [ "$#" -eq 9 ]; then
+    case "$architecture" in
+      amd64) echo "$AMD64_DIGEST" > "$7" ;;
+      arm64) echo "$ARM64_DIGEST" > "$7" ;;
+    esac
+  fi
 else
   reject_unexpected_call "$@"
 fi
@@ -227,7 +216,8 @@ STAND_IN
 
 # Step 2. docker: "buildx imagetools inspect" reads a published tag or digest, "buildx imagetools
 # create" writes one.
-#   --raw          noetic's index has NOETIC_COMMIT. The index at INDEX_DIGEST or VERSION_DIGEST
+#   --raw          noetic's index has NOETIC_COMMIT. The read exits with NOETIC_RAW_EXIT_CODE
+#                  after printing the index. The index at INDEX_DIGEST or VERSION_DIGEST
 #                  has INDEX_MEDIA_TYPE, INDEX_COMMIT and INDEX_DESCRIPTION, and the images
 #                  INDEX_AMD64_DIGEST and INDEX_ARM64_DIGEST, the second with the platform
 #                  INDEX_ARM64_PLATFORM, and only the first with INDEX_ONLY_AMD64=true.
@@ -247,12 +237,15 @@ reject_unexpected_call() {
   echo "unexpected: docker $*" >> "$WRITES"
   exit 90
 }
-if [ "$1 $2 $3" = "buildx imagetools create" ]; then
+[[ $# -ge 5 && $1 == buildx && $2 == imagetools ]] || reject_unexpected_call "$@"
+if [ "$3" = create ]; then
+  [[ $4 == --tag && ( $# -eq 6 || ( $# -eq 11 && $6 == --annotation && $8 == --annotation ) ) ]] ||
+    reject_unexpected_call "$@"
   shift 3
   { printf 'create'; printf ' [%s]' "$@"; printf '\n'; } >> "$WRITES"
-elif [ "$1 $2 $3" != "buildx imagetools inspect" ]; then
+elif [ "$3" != inspect ]; then
   reject_unexpected_call "$@"
-elif [ "$5" = --raw ]; then
+elif [[ $# -eq 5 && $5 == --raw ]]; then
   case "$4" in
     "$IMAGE:noetic") index_type=application/vnd.oci.image.index.v1+json
       index_commit=$NOETIC_COMMIT index_description=$DESCRIPTION second_platform=linux/arm64 ;;
@@ -272,6 +265,11 @@ elif [ "$5" = --raw ]; then
         {digest: $amd64, platform: {os: "linux", architecture: "amd64"}},
         {digest: $arm64, platform: {os: $os, architecture: $architecture}}]
         | if $only_amd64 == "true" then .[:1] else . end)}'
+  if [ "$4" = "$IMAGE:noetic" ]; then
+    exit "$NOETIC_RAW_EXIT_CODE"
+  fi
+elif [[ $# -ne 6 || $5 != --format ]]; then
+  reject_unexpected_call "$@"
 elif [ "$6" = '{{json .Manifest}}' ]; then
   case "$4" in
     "$IMAGE:noetic") digest=$NOETIC_DIGEST ;;
@@ -287,7 +285,9 @@ elif [ "$6" = '{{json .Manifest}}' ]; then
 elif [ "$6" = '{{json .Image}}' ]; then
   case "$4" in
     "$IMAGE@$INDEX_AMD64_DIGEST") architecture=amd64 image_commit=$COMMIT ;;
-    "$IMAGE@$INDEX_ARM64_DIGEST") architecture=$ARM64_IMAGE_ARCHITECTURE
+    "$IMAGE@$INDEX_ARM64_DIGEST")
+      [ "$INDEX_ONLY_AMD64" = false ] || reject_unexpected_call "$@"
+      architecture=$ARM64_IMAGE_ARCHITECTURE
       image_commit=$ARM64_IMAGE_COMMIT ;;
     *) reject_unexpected_call "$@" ;;
   esac
@@ -314,20 +314,19 @@ write_stand_ins() {
   chmod +x "$work/bin/skopeo" "$work/bin/docker" "$work/bin/sleep"
 }
 
-# Run publish_image.sh with the stand-ins, in the test's git history. The first argument is the
-# registry's answer to "does this tag exist?", for the version and for noetic. More arguments are
-# variables for this run only, as NAME=value: NOETIC_ANSWER=... gives noetic another answer than
-# the version. Sets exit_code, writes and output.
-run_publisher() {
+# The first argument is the registry's answer for both tags. The rest are overrides for this
+# run (NAME=value), then the command and its arguments. Sets exit_code, writes and output.
+run_with_stand_ins() {
   local registry_answer=$1
   shift
   : > "$work/writes"
   : > "$work/reads"
+  : > "$work/summary"
   exit_code=0
   (cd "$work/history" &&
     env PATH="$work/bin:$PATH" DOCKER_CONFIG="$work" AUTH_FILE="$work/config.json" \
       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
-      GITHUB_STEP_SUMMARY=/dev/null WRITES="$work/writes" READS="$work/reads" \
+      GITHUB_STEP_SUMMARY="$work/summary" WRITES="$work/writes" READS="$work/reads" \
       ARCHIVES="$work/archives" IMAGE="$IMAGE" VERSION="$VERSION" \
       VERSION_ANSWER="$registry_answer" NOETIC_ANSWER="$registry_answer" \
       VERSION_ANSWER_ONCE_THE_PACKAGE_EXISTS='' NOETIC_ANSWER_ONCE_THE_PACKAGE_EXISTS='' \
@@ -336,17 +335,20 @@ run_publisher() {
       INDEX_ARM64_DIGEST="$ARM64_DIGEST" INDEX_DIGEST="$INDEX_DIGEST" NOETIC_DIGEST="$INDEX_DIGEST" \
       VERSION_DIGEST="$INDEX_DIGEST" MANIFEST_WITHOUT_DIGEST=false \
       NOETIC_COMMIT="$COMMIT" ARM64_IMAGE_COMMIT="$COMMIT" ARM64_IMAGE_ARCHITECTURE=arm64 \
-      INDEX_ARM64_PLATFORM=linux/arm64 \
+      NOETIC_RAW_EXIT_CODE=0 INDEX_ARM64_PLATFORM=linux/arm64 \
       INDEX_MEDIA_TYPE=application/vnd.oci.image.index.v1+json INDEX_COMMIT="$COMMIT" \
       INDEX_DESCRIPTION="$DESCRIPTION" INDEX_ONLY_AMD64=false ARM64_COPY_FAILURES="$work/arm64-copy-failures" \
       AMD64_ARCHIVE_PLATFORM=linux/amd64 AMD64_ARCHIVE_COMMIT="$COMMIT" \
       AMD64_ARCHIVE_DESCRIPTION="$DESCRIPTION" \
       ARM64_ARCHIVE_PLATFORM=linux/arm64 ARM64_ARCHIVE_COMMIT="$COMMIT" \
       ARM64_ARCHIVE_DESCRIPTION="$DESCRIPTION" \
-      FIRST_PUBLICATION=false "$@" \
-      "$PUBLISHER" "$IMAGE" "$COMMIT" "$work/archives") > "$work/output" 2>&1 || exit_code=$?
+      FIRST_PUBLICATION=false INSECURE_REGISTRY=false "$@") > "$work/output" 2>&1 || exit_code=$?
   writes=$(cat "$work/writes")
   output=$(cat "$work/output")
+}
+
+run_publisher() {
+  run_with_stand_ins "$@" "$PUBLISHER" "$IMAGE" "$COMMIT" "$work/archives"
 }
 
 # The assertions name their case, such as "the rerun", in what they print
@@ -382,6 +384,60 @@ assert_output_contains() {
   fi
 }
 
+assert_summary_contains() {
+  if ! grep -Fxq -- "$1" "$work/summary"; then
+    echo "  the job summary lacks: $1"
+    return 1
+  fi
+}
+
+# Call the stand-ins directly. Even a short call must be logged before the stand-in exits.
+assert_stand_in_rejects_call() {
+  local command=$1
+  shift
+  run_with_stand_ins present "$command" "$@"
+  assert_exit_code_and_writes 90 "unexpected: $command $*" "$command $*"
+}
+
+test_skopeo_rejects_incomplete_calls_and_wrong_options() {
+  assert_stand_in_rejects_call skopeo &&
+    assert_stand_in_rejects_call skopeo inspect &&
+    assert_stand_in_rejects_call skopeo inspect --raw --authfile "$work/config.json" &&
+    assert_stand_in_rejects_call skopeo inspect --raw --wrong "$work/config.json" "docker://$VERSION" &&
+    assert_stand_in_rejects_call skopeo copy --format oci --dest-authfile "$work/config.json"
+}
+
+test_skopeo_rejects_reads_with_wrong_or_extra_references() {
+  assert_stand_in_rejects_call skopeo inspect --raw --authfile "$work/config.json" \
+    "docker://$IMAGE:wrong" "docker://$VERSION" &&
+    assert_stand_in_rejects_call skopeo inspect --config docker-archive:wrong \
+      "docker-archive:$work/archives/robot-image-amd64/robot-image.tar.gz" &&
+    assert_stand_in_rejects_call skopeo inspect --raw --authfile "$work/config.json" "docker://$IMAGE:wrong" &&
+    assert_stand_in_rejects_call skopeo inspect --config docker-archive:wrong
+}
+
+test_docker_rejects_incomplete_calls_and_wrong_options() {
+  assert_stand_in_rejects_call docker &&
+    assert_stand_in_rejects_call docker buildx imagetools inspect "$VERSION" --format &&
+    assert_stand_in_rejects_call docker buildx imagetools inspect "$VERSION" --wrong '{{json .Manifest}}' &&
+    assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE@$AMD64_DIGEST" --wrong '{{json .Image}}' &&
+    assert_stand_in_rejects_call docker buildx imagetools create --tag "$VERSION"
+}
+
+test_docker_rejects_reads_with_wrong_or_extra_references() {
+  assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE:noetic" --raw "$VERSION" &&
+    assert_stand_in_rejects_call docker buildx imagetools inspect "$VERSION" --format '{{json .Manifest}}' "$IMAGE:noetic" &&
+    assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE:wrong" --raw &&
+    assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE:wrong" --format '{{json .Manifest}}' &&
+    assert_stand_in_rejects_call docker buildx imagetools inspect "$IMAGE@$OTHER_DIGEST" --format '{{json .Image}}'
+}
+
+test_docker_rejects_a_read_of_an_image_missing_from_the_index() {
+  local call=(docker buildx imagetools inspect "$IMAGE@$ARM64_DIGEST" --format '{{json .Image}}')
+  run_with_stand_ins present INDEX_ONLY_AMD64=true "${call[@]}"
+  assert_exit_code_and_writes 90 "unexpected: ${call[*]}"
+}
+
 # The registry's own "manifest unknown" is the only answer that lets the script publish
 
 test_publisher_publishes_both_images_and_both_tags_when_the_registry_reports_manifest_unknown() {
@@ -393,7 +449,9 @@ test_publisher_summary_lists_the_image_of_each_architecture() {
   run_publisher manifest_unknown
   assert_exit_code_and_writes 0 "$COMPLETE_PUBLICATION" &&
     assert_output_contains "| linux/amd64 | \`$AMD64_DIGEST\` |" &&
-    assert_output_contains "| linux/arm64 | \`$ARM64_DIGEST\` |"
+    assert_output_contains "| linux/arm64 | \`$ARM64_DIGEST\` |" &&
+    assert_summary_contains "| linux/amd64 | \`$AMD64_DIGEST\` |" &&
+    assert_summary_contains "| linux/arm64 | \`$ARM64_DIGEST\` |"
 }
 
 # A read that fails is tried three times
@@ -541,8 +599,14 @@ test_first_publication_writes_nothing_when_the_arm64_archive_is_from_another_com
 # The version's tag goes only to a combined index that passed its check and holds the two
 # images that the run copied. The staging tag <version>-index exists then, the version's doesn't.
 
-# Both images of the index are amd64 images, as their platforms say: no image disagrees with
-# its platform, and the check of the platforms has to find the second amd64 image
+# The second digest is invalid after a valid first entry. A partial list cannot verify the index.
+test_publisher_withholds_the_version_tag_when_the_staged_index_lists_an_invalid_digest() {
+  run_publisher manifest_unknown INDEX_ARM64_DIGEST=sha256:1234
+  assert_exit_code_and_writes 1 "$INDEX_CANDIDATE" &&
+    assert_output_contains "invalid image digest" &&
+    assert_output_contains "Could not list the images in $IMAGE@$INDEX_DIGEST"
+}
+
 test_publisher_withholds_the_version_tag_from_an_index_with_two_images_of_one_architecture() {
   run_publisher manifest_unknown INDEX_ARM64_PLATFORM=linux/amd64 ARM64_IMAGE_ARCHITECTURE=amd64
   assert_exit_code_and_writes 1 "$INDEX_CANDIDATE"
@@ -555,12 +619,14 @@ test_publisher_withholds_the_version_tag_from_an_index_without_the_arm64_image()
 
 test_publisher_withholds_the_version_tag_from_an_index_of_another_media_type() {
   run_publisher manifest_unknown INDEX_MEDIA_TYPE=application/vnd.docker.distribution.manifest.list.v2+json
-  assert_exit_code_and_writes 1 "$INDEX_CANDIDATE"
+  assert_exit_code_and_writes 1 "$INDEX_CANDIDATE" &&
+    assert_output_contains "expected an OCI index"
 }
 
 test_publisher_withholds_the_version_tag_from_an_index_of_another_commit() {
   run_publisher manifest_unknown INDEX_COMMIT="$LATER_COMMIT"
-  assert_exit_code_and_writes 1 "$INDEX_CANDIDATE"
+  assert_exit_code_and_writes 1 "$INDEX_CANDIDATE" &&
+    assert_output_contains "expected index revision $COMMIT"
 }
 
 test_publisher_withholds_the_version_tag_from_an_index_with_another_description() {
@@ -592,7 +658,8 @@ test_publisher_fails_when_noetic_points_elsewhere_after_its_move() {
 
 test_publisher_writes_nothing_when_the_registry_gives_no_digest() {
   run_publisher present MANIFEST_WITHOUT_DIGEST=true
-  assert_exit_code_and_writes 1 ""
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "The registry gives no sha256 digest for $VERSION"
 }
 
 test_publisher_writes_nothing_when_a_digest_is_too_short() {
@@ -634,6 +701,33 @@ test_publisher_writes_nothing_when_a_published_image_is_from_another_commit() {
   assert_exit_code_and_writes 1 ""
 }
 
+test_publisher_writes_nothing_when_the_published_index_lists_an_invalid_digest() {
+  run_publisher present NOETIC_ANSWER=manifest_unknown INDEX_ARM64_DIGEST=sha256:1234
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "invalid image digest" &&
+    assert_output_contains "Could not list the images in $IMAGE@$INDEX_DIGEST"
+}
+
+# On reuse there are no copies to compare. With noetic missing, only a failed index check can
+# prevent a write. Both amd64 images in the duplicate case agree with their descriptors.
+test_publisher_writes_nothing_when_the_published_index_repeats_a_platform() {
+  run_publisher present NOETIC_ANSWER=manifest_unknown INDEX_ARM64_PLATFORM=linux/amd64 ARM64_IMAGE_ARCHITECTURE=amd64
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "expected one image for linux/amd64 and one for linux/arm64"
+}
+
+test_publisher_writes_nothing_when_the_published_index_lacks_a_platform() {
+  run_publisher present NOETIC_ANSWER=manifest_unknown INDEX_ONLY_AMD64=true
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "expected one image for linux/amd64 and one for linux/arm64"
+}
+
+test_publisher_writes_nothing_when_a_published_platform_ends_with_a_space() {
+  run_publisher present NOETIC_ANSWER=manifest_unknown 'INDEX_ARM64_PLATFORM=linux/arm64 '
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "expected one image for linux/amd64 and one for linux/arm64"
+}
+
 test_publisher_writes_nothing_when_noetic_has_this_commit_but_another_digest() {
   run_publisher present NOETIC_DIGEST="$OTHER_DIGEST"
   assert_exit_code_and_writes 1 ""
@@ -655,6 +749,12 @@ test_publisher_publishes_only_the_version_when_noetic_is_at_a_later_commit() {
 test_publisher_moves_only_noetic_when_the_version_is_published_and_noetic_is_at_an_earlier_commit() {
   run_publisher present NOETIC_COMMIT="$EARLIER_COMMIT"
   assert_exit_code_and_writes 0 "$NOETIC_MOVE"
+}
+
+test_publisher_writes_nothing_when_the_noetic_read_fails_after_printing_a_valid_index() {
+  run_publisher present NOETIC_COMMIT="$EARLIER_COMMIT" NOETIC_RAW_EXIT_CODE=23
+  assert_exit_code_and_writes 1 "" &&
+    assert_output_contains "Could not read the index for $IMAGE:noetic"
 }
 
 test_publisher_moves_only_noetic_when_the_version_is_published_and_noetic_is_missing() {
@@ -693,6 +793,11 @@ test_publisher_leaves_noetic_when_its_commit_is_not_in_the_history() {
 }
 
 readonly TESTS=(
+  test_skopeo_rejects_incomplete_calls_and_wrong_options
+  test_skopeo_rejects_reads_with_wrong_or_extra_references
+  test_docker_rejects_incomplete_calls_and_wrong_options
+  test_docker_rejects_reads_with_wrong_or_extra_references
+  test_docker_rejects_a_read_of_an_image_missing_from_the_index
   test_publisher_publishes_both_images_and_both_tags_when_the_registry_reports_manifest_unknown
   test_publisher_summary_lists_the_image_of_each_architecture
   test_publisher_publishes_when_the_third_read_of_each_tag_succeeds
@@ -719,6 +824,7 @@ readonly TESTS=(
   test_publisher_writes_nothing_when_neither_archive_has_a_description
   test_publisher_writes_nothing_when_the_amd64_archive_revision_ends_with_a_line_feed
   test_first_publication_writes_nothing_when_the_arm64_archive_is_from_another_commit
+  test_publisher_withholds_the_version_tag_when_the_staged_index_lists_an_invalid_digest
   test_publisher_withholds_the_version_tag_from_an_index_with_two_images_of_one_architecture
   test_publisher_withholds_the_version_tag_from_an_index_without_the_arm64_image
   test_publisher_withholds_the_version_tag_from_an_index_of_another_media_type
@@ -733,10 +839,15 @@ readonly TESTS=(
   test_publisher_publishes_everything_in_the_rerun_after_a_failed_arm64_copy
   test_publisher_writes_nothing_when_the_version_and_noetic_are_published
   test_publisher_writes_nothing_when_a_published_image_is_from_another_commit
+  test_publisher_writes_nothing_when_the_published_index_lists_an_invalid_digest
+  test_publisher_writes_nothing_when_the_published_index_repeats_a_platform
+  test_publisher_writes_nothing_when_the_published_index_lacks_a_platform
+  test_publisher_writes_nothing_when_a_published_platform_ends_with_a_space
   test_publisher_writes_nothing_when_noetic_has_this_commit_but_another_digest
   test_publisher_moves_noetic_after_the_version_when_noetic_is_at_an_earlier_commit
   test_publisher_publishes_only_the_version_when_noetic_is_at_a_later_commit
   test_publisher_moves_only_noetic_when_the_version_is_published_and_noetic_is_at_an_earlier_commit
+  test_publisher_writes_nothing_when_the_noetic_read_fails_after_printing_a_valid_index
   test_publisher_moves_only_noetic_when_the_version_is_published_and_noetic_is_missing
   test_publisher_leaves_noetic_when_it_is_at_an_unrelated_commit
   test_publisher_leaves_noetic_when_it_has_no_commit

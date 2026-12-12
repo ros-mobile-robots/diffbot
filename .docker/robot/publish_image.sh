@@ -25,6 +25,8 @@
 #   5. Move noetic to the version if noetic is missing or at an earlier commit.
 #   6. Write what was published to the job summary.
 set -euo pipefail
+# Keep errexit in command substitutions that read the registry.
+shopt -s inherit_errexit
 
 readonly REVISION=org.opencontainers.image.revision
 readonly DESCRIPTION_KEY=org.opencontainers.image.description
@@ -32,7 +34,7 @@ readonly INDEX_TYPE=application/vnd.oci.image.index.v1+json
 readonly ARCHITECTURES=(amd64 arm64)
 # What the registry says about a tag (read_tag_state)
 readonly PRESENT=present MISSING=missing UNREADABLE=unreadable
-# What happens to noetic, by its commit and this version's commit (noetic_decision)
+# What happens to noetic, by its commit and this version's commit (decide_noetic_update)
 readonly MOVE=move STAY=stay SAME=same
 # A read that gives neither present nor missing is tried this often, with this pause between
 readonly READ_TRIES=3
@@ -51,8 +53,8 @@ description=''
 version_state='' noetic_state=''
 # The digest of each architecture's copy, by architecture (step 3)
 declare -A copied_digests=()
-# The checked index of the version: its JSON and its digest (steps 3 and 4)
-index_raw='' index_digest=''
+# The checked index of the version: its digest and its images (steps 3 and 4)
+index_digest='' index_images=''
 
 print_usage() {
   echo "Usage: $0 <image> <commit> <archive folder>"
@@ -100,12 +102,21 @@ read_index_raw() {
   docker buildx imagetools inspect "$1" --raw
 }
 
-# The images in an index, without attestations: one "<digest> <os>/<architecture>" per line,
-# in the index's order
+# Check the original platform fields before writing "<digest> <os>/<architecture>" lines.
+# Bash's read would strip a trailing space from an architecture.
 list_index_images() {
-  jq -r '.manifests[]
-    | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest")
-    | "\(.digest) \(.platform.os)/\(.platform.architecture)"' <<<"$1"
+  jq -er '
+    def check_index_platforms:
+      if (map([.platform.os, .platform.architecture]) | sort) == [["linux", "amd64"], ["linux", "arm64"]]
+      then .
+      else error("expected one image for linux/amd64 and one for linux/arm64, got \(map(.platform))")
+      end;
+    [.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest")]
+    | check_index_platforms
+    | .[]
+    | if (.digest | type == "string" and test("^sha256:[0-9a-f]{64}\\z"))
+      then "\(.digest) \(.platform.os)/\(.platform.architecture)"
+      else error("invalid image digest for \(.platform): \(.digest)") end' <<<"$1"
 }
 
 # Step 1. The checks of an archive's image config. Each value is compared inside jq, so that a
@@ -243,12 +254,17 @@ check_tags_are_readable() {
 
 # Steps 3 and 4. The checks of an index of the version: an OCI index for this commit, with the
 # images' description and exactly one image per architecture, each built for its platform from
-# this commit. Each check takes the index's reference and its JSON.
+# this commit.
 
-check_index_type_and_revision() {
-  jq -e --arg type "$INDEX_TYPE" --arg label "$REVISION" --arg commit "$commit" \
-    '.mediaType == $type and .annotations[$label] == $commit' <<<"$2" > /dev/null ||
-    fail "$1 is $(jq -c --arg label "$REVISION" '[.mediaType, .annotations[$label]]' <<<"$2"), not an OCI index for $commit"
+check_index_type() {
+  jq -e --arg type "$INDEX_TYPE" '.mediaType == $type' <<<"$2" > /dev/null ||
+    fail "$1: expected an OCI index, got $(jq -c '.mediaType' <<<"$2")"
+}
+
+check_index_revision() {
+  jq -e --arg label "$REVISION" --arg commit "$commit" '.annotations[$label] == $commit' \
+    <<<"$2" > /dev/null ||
+    fail "$1: expected index revision $commit, got $(jq -c --arg label "$REVISION" '.annotations[$label]' <<<"$2")"
 }
 
 check_index_description() {
@@ -257,14 +273,7 @@ check_index_description() {
     fail "$1 lacks the images' description"
 }
 
-check_index_platforms() {
-  local platforms
-  platforms=$(list_index_images "$2" | cut -d' ' -f2 | LC_ALL=C sort | paste -sd' ')
-  if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
-    fail "$1 has the images $platforms, not linux/amd64 linux/arm64"
-  fi
-}
-
+# Each image of the index, from the checked list of its images (list_index_images)
 check_index_images() {
   local image_digest platform config
   while read -r image_digest platform; do
@@ -273,26 +282,30 @@ check_index_images() {
       '"\(.os)/\(.architecture)" == $platform and .config.Labels[$label] == $commit' \
       <<<"$config" > /dev/null ||
       fail "$1's $platform entry holds an image for $(jq -c --arg label "$REVISION" '[.os, .architecture, .config.Labels[$label]]' <<<"$config"), not $platform $commit"
-  done < <(list_index_images "$2")
+  done <<<"$2"
 }
 
-# Steps 3 and 4, the runner of the index's checks
-check_index() {
-  check_index_type_and_revision "$1" "$2"
-  check_index_description "$1" "$2"
-  check_index_platforms "$1" "$2"
-  check_index_images "$1" "$2"
+# Steps 3 and 4. Check the listing's exit status before reading any rows. The copy check and
+# the job summary use the same list as the child image checks.
+read_and_check_index() {
+  local reference=$1 index_raw
+  index_raw=$(read_index_raw "$reference") || fail "Could not read the index for $reference"
+  check_index_type "$reference" "$index_raw"
+  check_index_revision "$reference" "$index_raw"
+  check_index_description "$reference" "$index_raw"
+  index_images=$(list_index_images "$index_raw") || fail "Could not list the images in $reference"
+  check_index_images "$reference" "$index_images"
 }
 
 # Step 3. A new index must hold the two images that this run copied, each under its platform.
 # The staging tag can be read back from another run's write: the digests tell the two apart.
 check_index_holds_the_copies() {
-  local expected found
-  expected=$(printf '%s linux/amd64\n%s linux/arm64\n' "${copied_digests[amd64]}" \
+  local copied_images index_images_sorted
+  copied_images=$(printf '%s linux/amd64\n%s linux/arm64\n' "${copied_digests[amd64]}" \
     "${copied_digests[arm64]}" | LC_ALL=C sort)
-  found=$(list_index_images "$2" | LC_ALL=C sort)
-  if [ "$found" != "$expected" ]; then
-    fail "$1 doesn't hold the two images that this run copied: $(paste -sd' ' <<<"$found")"
+  index_images_sorted=$(LC_ALL=C sort <<<"$2")
+  if [ "$index_images_sorted" != "$copied_images" ]; then
+    fail "$1 doesn't hold the two images that this run copied: $(paste -sd' ' <<<"$index_images_sorted")"
   fi
 }
 
@@ -310,16 +323,17 @@ copy_archive() {
 
 # Give a digest of the image a tag, and check that the tag points to that digest
 tag_digest() {
-  local tag_reference=$1 digest=$2
+  local tag_reference=$1 digest=$2 reported_digest
   docker buildx imagetools create --tag "$tag_reference" "$image@$digest"
-  if [ "$(read_digest "$tag_reference")" != "$digest" ]; then
+  reported_digest=$(read_digest "$tag_reference")
+  if [ "$reported_digest" != "$digest" ]; then
     fail "$tag_reference doesn't point to $digest"
   fi
 }
 
-# Step 3. The version's tag goes only to an index that holds the two copies and passed check_index
+# Step 3. The version's tag goes only to an index that passed the checks and holds the two copies.
 publish_version() {
-  local architecture candidate candidate_raw
+  local architecture candidate_digest
   for architecture in "${ARCHITECTURES[@]}"; do
     copy_archive "$architecture"
   done
@@ -327,27 +341,25 @@ publish_version() {
     --annotation "index:$DESCRIPTION_KEY=$description" \
     --annotation "index:$REVISION=$commit" \
     "$image@${copied_digests[amd64]}" "$image@${copied_digests[arm64]}"
-  candidate=$(read_digest "$version-index")
-  candidate_raw=$(read_index_raw "$image@$candidate")
-  check_index "$image@$candidate" "$candidate_raw"
-  check_index_holds_the_copies "$image@$candidate" "$candidate_raw"
-  tag_digest "$version" "$candidate"
-  index_digest=$candidate index_raw=$candidate_raw
+  candidate_digest=$(read_digest "$version-index")
+  read_and_check_index "$image@$candidate_digest"
+  check_index_holds_the_copies "$image@$candidate_digest" "$index_images"
+  tag_digest "$version" "$candidate_digest"
+  index_digest=$candidate_digest
 }
 
 # Step 4. A version that exists is checked and reused, never written again
 reuse_version() {
   echo "$version is published already: reusing it, unchanged"
   index_digest=$(read_digest "$version")
-  index_raw=$(read_index_raw "$image@$index_digest")
-  check_index "$image@$index_digest" "$index_raw"
+  read_and_check_index "$image@$index_digest"
 }
 
 # Step 5. noetic's commit, from its index's annotation: the full ID of a commit of this
 # repository's history, not of a tag or any other object, and nothing after the 40 digits
 read_noetic_commit() {
   local noetic_raw noetic_commit
-  noetic_raw=$(read_index_raw "$image:noetic")
+  noetic_raw=$(read_index_raw "$image:noetic") || fail "Could not read the index for $image:noetic"
   if ! noetic_commit=$(jq -er --arg label "$REVISION" \
     '.annotations[$label] | strings | select(test("^[0-9a-f]{40}\\z"))' <<<"$noetic_raw") ||
     [ "$(git cat-file -t "$noetic_commit" 2> /dev/null || true)" != commit ]; then
@@ -358,7 +370,7 @@ read_noetic_commit() {
 
 # Step 5. MOVE if noetic's commit is earlier than this one, STAY if it is later, SAME if it is this
 # one. Commits that are neither before nor after each other stop the job.
-noetic_decision() {
+decide_noetic_update() {
   local noetic_commit=$1
   if [ "$noetic_commit" = "$commit" ]; then
     echo "$SAME"
@@ -378,18 +390,19 @@ move_noetic_to_the_version() {
 
 # Step 5. noetic moves only forward: from the commit it has now to a later one
 update_noetic() {
-  local noetic_commit decision
+  local noetic_commit decision noetic_digest
   if [ "$noetic_state" = "$MISSING" ]; then
     move_noetic_to_the_version
     return
   fi
   noetic_commit=$(read_noetic_commit)
-  decision=$(noetic_decision "$noetic_commit")
+  decision=$(decide_noetic_update "$noetic_commit")
   case "$decision" in
     "$MOVE") move_noetic_to_the_version ;;
     "$STAY") echo "$image:noetic stays at the later commit $noetic_commit" ;;
     "$SAME")
-      if [ "$(read_digest "$image:noetic")" != "$index_digest" ]; then
+      noetic_digest=$(read_digest "$image:noetic")
+      if [ "$noetic_digest" != "$index_digest" ]; then
         fail "$image:noetic has the commit $commit, but not the digest $index_digest"
       fi
       echo "$image:noetic is $version already"
@@ -408,7 +421,7 @@ write_summary() {
     echo "| Index | \`$image@$index_digest\` |"
     while read -r image_digest platform; do
       echo "| $platform | \`$image_digest\` |"
-    done < <(list_index_images "$index_raw")
+    done <<<"$index_images"
     echo "| Commit | \`$commit\` |"
     if [ -n "${GITHUB_RUN_ID:-}" ]; then
       echo "| Run | $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID |"
