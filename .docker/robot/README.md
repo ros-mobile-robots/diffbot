@@ -14,9 +14,16 @@ ROS 1 Noetic and the robot's packages in a Docker image, for the robot's compute
 | [`entrypoint.sh`](entrypoint.sh) | Loads ROS and the workspace before each command |
 | [`smoke_test.sh`](smoke_test.sh) | The test without hardware that [CI](../../.github/workflows/robot_container.yml) runs inside a container of the image |
 | [`publish_image.sh`](publish_image.sh) | Publishes the tested images for both architectures, in CI on `noetic-devel` |
-| [`test_publish_image.sh`](test_publish_image.sh) | Tests which tags `publish_image.sh` writes for each answer of the registry, without a registry. [CI](../../.github/workflows/robot_container.yml) runs it before it builds the image |
+| [`test_publish_image.sh`](test_publish_image.sh) | Tests which tags `publish_image.sh` writes for each answer of the registry, without a registry. CI runs it before it builds the image |
 
 CI publishes the image that passed the smoke test, for arm64 and amd64, as [`ghcr.io/ros-mobile-robots/diffbot-robot`](https://github.com/orgs/ros-mobile-robots/packages/container/package/diffbot-robot): `noetic` is the newest from `noetic-devel`, and `noetic-<commit>` stays the same. The robot downloads it, so it doesn't build anything.
+
+Before the first start, choose where the ROS master runs. The template `env.example` explains each setting:
+
+- **On your PC:** set `ROS_MASTER_URI` and `ROS_IP` in `.env`, as on [ROS Network Setup](https://ros-mobile-robots.com/processing_units/ros-network-setup/), and start `roscore` on the PC first. `COMPOSE_PROFILES=lidar` then starts the lidar too.
+- **On the robot:** leave `ROS_MASTER_URI` out of `.env`. roslaunch then starts a ROS master in the bringup container. Run the bringup alone, without `COMPOSE_PROFILES=lidar`: started together, the bringup and the lidar container can each start a ROS master, and one of the two containers then stops. In a test without hardware, that happened in each of three starts.
+
+`compose.yaml` only runs an image and never builds one, so a failed download is an error. Without a published image, or to run your own changes, build the image on the robot with `docker compose -f compose.build.yaml build`. The build gets a name of its own, `diffbot-robot:local`, never the published image's name. Then set `ROBOT_IMAGE=diffbot-robot:local` in `.env` and start that image with `docker compose up -d --pull never`. Remove the line again to go back to the published image.
 
 On the robot's host, with Docker Engine (with Compose and Buildx) and this repository cloned to `~/diffbot`:
 
@@ -28,15 +35,13 @@ cd ~/diffbot/.docker/robot
 cp env.example .env        # then edit .env: the robot model, the lidar, the ROS network
 docker compose up -d       # download the image if needed, start the bringup in the background
 docker compose logs -f     # follow the output. Ctrl+C stops following, the robot keeps running
-docker compose down        # stop
-git pull && docker compose pull --policy always && docker compose up -d   # update the files and the image
+docker compose down        # stop the robot's containers
 ```
 
-`compose.yaml` only runs an image and never builds one, so a failed download is an error. To run your own changes, build the image on the robot with `docker compose -f compose.build.yaml build`. The build gets a name of its own, `diffbot-robot:local`, never the published image's name. Then set `ROBOT_IMAGE=diffbot-robot:local` in `.env` and start that image with `docker compose up -d --pull never`. Remove the line again to go back to the published image.
+To update the files and the published image, and to start the new image:
 
-[`env.example`](env.example) explains each setting. The ROS master runs in one of two places:
-
-- **On your PC:** set `ROS_MASTER_URI` and `ROS_IP` in `.env`, as on [ROS Network Setup](https://ros-mobile-robots.com/processing_units/ros-network-setup/), and start `roscore` on the PC first. `COMPOSE_PROFILES=lidar` then starts the lidar too.
-- **On the robot:** without `ROS_MASTER_URI`, roslaunch starts a ROS master in the bringup container. Run the bringup alone then, without `COMPOSE_PROFILES=lidar`. Started together, the bringup and the lidar container can each start a ROS master, and one of the two containers then stops. In a test without hardware, that happened in each of three starts. [Without any PC](https://ros-mobile-robots.com/processing_units/robot-container/usage/#without-any-pc) has the steps.
+```bash
+git pull && docker compose pull --policy always && docker compose up -d
+```
 
 What it doesn't do yet: the camera (the Raspberry Pi camera driver needs the legacy camera stack, [#111](https://github.com/ros-mobile-robots/diffbot/issues/111)), and starting at boot. If the Teensy is reset, reflashed or unplugged, stop the containers and start them again (`docker compose down`, then `docker compose up -d`): a running container keeps the device it got at its start. The Teensy's firmware isn't in the image: flash it from the PC, as [Microcontroller](https://ros-mobile-robots.com/processing_units/teensy-mcu/#teensy-setup) describes.
