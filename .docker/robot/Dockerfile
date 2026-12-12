@@ -1,19 +1,22 @@
 # Robot image for DiffBot and Remo on ROS 1 Noetic (Ubuntu 20.04), for the robot's computer:
 # a Raspberry Pi 4 B (arm64) with a current host OS, for example Ubuntu Server 24.04, and
 # Docker Engine. It also builds on amd64, for CI and for trying it on a PC.
-# Unlike the dev container (.devcontainer/noetic), it holds only what the robot runs, already
-# built: the hardware interface, the controllers, rosserial for the Teensy, the robot models and
-# the lidar driver. No Gazebo and no navigation. RViz is in the image although the robot never
-# opens it: the robot models' packages declare it as a dependency, so rosdep installs it.
+# Unlike the dev container (.devcontainer/noetic), it builds only the packages that the robot
+# runs (PACKAGES below): the hardware interface, the controllers, rosserial for the Teensy, the
+# robot models and the lidar driver. It installs no Gazebo and no navigation. The copy of the
+# repository in the workspace still holds their sources, unbuilt, and the build tools stay in the
+# image. RViz is in the image although the robot never opens it: the robot models' packages
+# declare it as a dependency, so rosdep installs it.
 # CI publishes it as ghcr.io/ros-mobile-robots/diffbot-robot (.github/workflows/robot_container.yml).
 # Build it from the repository's root folder, under the name that compose.build.yaml gives it:
 #   docker build -f .docker/robot/Dockerfile -t diffbot-robot:local .
 
 # The two base images: each FROM line names a tag and, after the @, a digest, which is a
-# checksum of the image's content. Docker then downloads exactly that content, whatever the tag
-# points to by now. So CI's two builds, one per architecture, start from the same Ubuntu and ROS
-# files, also when one of them runs again later. Each digest is the one of the image's index,
-# the list with the image of each architecture, from which Docker picks its own. To move to
+# checksum of the image's content. Each digest is the one of the image's index, the list with
+# the image of each architecture, from which Docker picks the image of the platform that it
+# builds for. So each of CI's two builds, one per architecture, starts from the image that the
+# pinned index lists for its architecture, also when it runs again later, whatever the tag points
+# to by now. To move to
 # newer base images, replace each digest with the one that this command prints as "Digest":
 #   docker buildx imagetools inspect ubuntu:20.04
 #   docker buildx imagetools inspect ros:noetic-ros-base
