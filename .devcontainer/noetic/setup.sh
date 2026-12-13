@@ -1,30 +1,47 @@
 #!/usr/bin/env bash
-# Runs once when the dev container is created: fetches the other repositories,
-# installs any missing dependencies and builds the catkin workspace.
-# Stop at the first command that fails (-e), also inside a pipe (pipefail)
+# devcontainer.json runs this script once in each new dev container.
+# 1. Load ROS Noetic and enter the catkin workspace.
+# 2. Import missing repositories from diffbot_dev.repos.
+# 3. Install dependencies added since the image was built.
+# 4. Build the workspace on top of ROS Noetic.
+# 5. Load the workspace in new interactive Bash shells.
+# Omit -u because Noetic's setup.bash reads ROS_MASTER_URI even when it's unset.
 set -eo pipefail
 
-# Load ROS, so rosdep and catkin work, and go to the workspace
-source /opt/ros/noetic/setup.bash
-cd ~/catkin_ws
+prepare_workspace() {
+    # shellcheck source=/dev/null
+    source /opt/ros/noetic/setup.bash
+    cd ~/catkin_ws
+}
 
-# Clone the other repositories listed in diffbot_dev.repos with vcstool into src (the paths in
-# the file start with src/): rplidar_ros, remo_description (its STL meshes are empty
-# placeholders, see its README) and robot_component_models, which has the meshes of Remo's
-# purchased parts. Folders that already exist are kept.
-vcs import --skip-existing < src/diffbot/diffbot_dev.repos
+import_repositories() {
+    # The file lists rplidar_ros, remo_description and robot_component_models. Keep local
+    # checkouts when setup runs again. CONTRIBUTING.md explains how to update them.
+    vcs import --skip-existing < src/diffbot/diffbot_dev.repos
+}
 
-# Install dependencies of packages that were added since the image was built
-sudo apt-get update
-rosdep install --from-paths src --ignore-src --rosdistro noetic -y
+install_dependencies() {
+    sudo apt-get update
+    rosdep install --from-paths src --ignore-src --rosdistro noetic -y
+}
 
-# Save in the workspace's catkin settings that it builds on top of (extends) the ROS
-# installation in /opt/ros/noetic, then build it
-catkin config --extend /opt/ros/noetic
-catkin build
+build_workspace() {
+    catkin config --extend /opt/ros/noetic
+    catkin build
+}
 
-# Load the workspace in every new interactive Bash shell. grep checks whether ~/.bashrc already
-# has this exact line (-x whole line, -F plain text), so it's added only once and running
-# setup.sh again is safe.
-grep -qxF "source ~/catkin_ws/devel/setup.bash" ~/.bashrc \
-    || echo "source ~/catkin_ws/devel/setup.bash" >> ~/.bashrc
+configure_bash() {
+    # Match the whole line as plain text so repeated runs add it only once.
+    local -r setup_line="source ~/catkin_ws/devel/setup.bash"
+    grep -qxF "$setup_line" ~/.bashrc || echo "$setup_line" >> ~/.bashrc
+}
+
+main() {
+    prepare_workspace
+    import_repositories
+    install_dependencies
+    build_workspace
+    configure_bash
+}
+
+main "$@"

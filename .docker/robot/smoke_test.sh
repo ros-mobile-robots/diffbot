@@ -1,67 +1,131 @@
 #!/bin/bash
-# Smoke test of the robot image, without hardware. It runs inside a container of the image, not on
-# the host: CI starts it there (.github/workflows/robot_container.yml), directly and through
-# compose.yaml. It checks that the packages are built, roscore starts, the robot models expand,
-# the launch files parse, and the programs that talk to the hardware are there. It can't show that
-# the Teensy or the lidar work. To run it in a container of the image, from the repository's root:
+# Smoke test of the robot image without hardware. The Robot container workflow runs it
+# directly in the image and through compose.yaml. It can't show that the Teensy or lidar work.
+# 1. Find the ROS packages.
+# 2. Check that the hardware programs are executable.
+# 3. Expand both robot models.
+# 4. Check the component meshes named by Remo's default model.
+# 5. Start roscore and wait for the parameter server.
+# 6. Parse the launch files and check the lidar node's namespace.
+# 7. Start Remo's bringup and check the controllers, odometry topic and robot description.
+# 8. Stop the bringup and roscore.
+# To run it from the repository's root:
 #   docker run --rm -v "$PWD/.docker/robot/smoke_test.sh:/smoke_test.sh:ro" diffbot-robot:noetic bash /smoke_test.sh
-set -eo pipefail
+set -euo pipefail
 
-echo "== The packages are found"
-for p in $DIFFBOT_PACKAGES rosserial_python teleop_twist_keyboard; do
-    rospack find "$p"
-done
+readonly ROSCORE_ATTEMPTS=30
+readonly CONTROLLER_ATTEMPTS=60
+readonly RETRY_DELAY_S=1
 
-echo "== The programs for the hardware exist and are executable"
-# catkin_find looks them up as rosrun and roslaunch do
-for exe in "diffbot_base diffbot_base" "rplidar_ros rplidarNode" "rosserial_python serial_node.py"; do
-    path=$(catkin_find --libexec --first-only $exe)
+check_packages() {
+    echo "== The packages are found"
+    local package
+    local -a packages
+    read -r -a packages <<< "$DIFFBOT_PACKAGES"
+    for package in "${packages[@]}" rosserial_python teleop_twist_keyboard; do
+        rospack find "$package"
+    done
+}
+
+check_executable() {
+    # catkin_find looks up the program in its package as rosrun and roslaunch do.
+    local path
+    path=$(catkin_find --libexec --first-only "$1" "$2")
     test -x "$path"
     echo "$path"
-done
+}
 
-echo "== Both robot models expand"
-for model in remo diffbot; do
-    xacro "$(rospack find ${model}_description)/urdf/${model}.urdf.xacro" > /tmp/$model.urdf
-    echo "$model: $(grep -c '<link ' /tmp/$model.urdf) links"
-done
+check_hardware_programs() {
+    echo "== The programs for the hardware exist and are executable"
+    check_executable diffbot_base diffbot_base
+    check_executable rplidar_ros rplidarNode
+    check_executable rosserial_python serial_node.py
+}
 
-echo "== The meshes of Remo's purchased parts are in the image"
-# remo_description loads them from robot_component_models with package:// URIs. xacro doesn't
-# open mesh files, so look for each file the expanded model names: it exists and isn't empty.
-uris=$(grep -o 'package://robot_component_models/[^"]*' /tmp/remo.urdf | sort -u)
-for uri in $uris; do
-    path="$(rospack find robot_component_models)/${uri#package://robot_component_models/}"
-    test -s "$path"
-    echo "$path"
-done
+expand_models() {
+    echo "== Both robot models expand"
+    local model package_dir links
+    for model in remo diffbot; do
+        package_dir=$(rospack find "${model}_description")
+        xacro "$package_dir/urdf/$model.urdf.xacro" > "/tmp/$model.urdf"
+        links=$(grep -c '<link ' "/tmp/$model.urdf")
+        echo "$model: $links links"
+    done
+}
 
-echo "== roscore starts"
-roscore > /tmp/roscore.log 2>&1 &
-for i in $(seq 1 30); do rosparam get /rosdistro > /dev/null 2>&1 && break; sleep 1; done
-rosparam get /rosdistro
+check_component_meshes() {
+    echo "== The meshes of Remo's purchased parts are in the image"
+    # xacro writes the package URIs without opening the files. Both wheels use the same file.
+    local uris package_dir uri path
+    if ! uris=$(grep -o 'package://robot_component_models/[^"]*' "$1" | sort -u); then
+        echo "No robot_component_models meshes found in $1" >&2
+        return 1
+    fi
+    package_dir=$(rospack find robot_component_models)
+    while IFS= read -r uri; do
+        path="$package_dir/${uri#package://robot_component_models/}"
+        if [[ ! -f "$path" || ! -s "$path" ]]; then
+            echo "Expected a nonempty regular mesh file at $path" >&2
+            return 1
+        fi
+        echo "$path"
+    done <<< "$uris"
+}
 
-echo "== The launch files parse"
-for model in remo diffbot; do
-    roslaunch --nodes diffbot_bringup bringup.launch model:=$model
-done
-# The lidar driver in the robot's namespace, so its scans are on /diffbot/scan
-roslaunch --nodes diffbot_bringup lidar.launch | grep -x /diffbot/rplidarNode
+start_roscore() {
+    echo "== roscore starts"
+    roscore > /tmp/roscore.log 2>&1 &
+    local attempt
+    for ((attempt = 0; attempt < ROSCORE_ATTEMPTS; attempt++)); do
+        rosparam get /rosdistro > /dev/null 2>&1 && break
+        sleep "$RETRY_DELAY_S"
+    done
+    rosparam get /rosdistro
+}
 
-echo "== Remo's bringup starts without hardware: the model loads and both controllers run"
-# Without the Teensy, rosserial can't open its port and the hardware interface gets no wheel
-# feedback ("No measured joint states publishers"); the controllers start anyway.
-roslaunch diffbot_bringup bringup.launch model:=remo > /tmp/bringup.log 2>&1 &
-running=0
-for i in $(seq 1 60); do
-    running=$(rosservice call /diffbot/controller_manager/list_controllers 2>/dev/null | grep -c 'state: "running"' || true)
-    [ "$running" -eq 2 ] && break
-    sleep 1
-done
-echo "running controllers: $running"
-[ "$running" -eq 2 ] || { cat /tmp/bringup.log; exit 1; }
-rostopic list | grep -x /diffbot/mobile_base_controller/odom
-rosparam get /diffbot/robot_description | grep -c '<link ' > /dev/null
+check_launch_files() {
+    echo "== The launch files parse"
+    local model
+    for model in remo diffbot; do
+        roslaunch --nodes diffbot_bringup bringup.launch model:="$model"
+    done
+    # The lidar driver in the robot's namespace, so its scans are on /diffbot/scan
+    roslaunch --nodes diffbot_bringup lidar.launch | grep -x /diffbot/rplidarNode
+}
 
-kill %2 %1
-echo "Smoke test passed"
+wait_for_controllers() {
+    # Without the Teensy, rosserial can't open its port and the hardware interface gets no
+    # wheel feedback ("No measured joint states publishers"). The controllers start anyway.
+    local attempt running
+    for ((attempt = 0; attempt < CONTROLLER_ATTEMPTS; attempt++)); do
+        running=$(rosservice call /diffbot/controller_manager/list_controllers 2>/dev/null |
+            grep -c 'state: "running"' || true)
+        [ "$running" -eq 2 ] && break
+        sleep "$RETRY_DELAY_S"
+    done
+    echo "running controllers: $running"
+    [ "$running" -eq 2 ] || { cat /tmp/bringup.log; return 1; }
+}
+
+check_bringup() {
+    echo "== Remo's bringup starts without hardware: the model loads and both controllers run"
+    roslaunch diffbot_bringup bringup.launch model:=remo > /tmp/bringup.log 2>&1 &
+    wait_for_controllers
+    rostopic list | grep -x /diffbot/mobile_base_controller/odom
+    rosparam get /diffbot/robot_description | grep -c '<link ' > /dev/null
+}
+
+main() {
+    check_packages
+    check_hardware_programs
+    expand_models
+    check_component_meshes /tmp/remo.urdf
+    start_roscore
+    local -r roscore_pid=$!
+    check_launch_files
+    check_bringup
+    kill "$!" "$roscore_pid"
+    echo "Smoke test passed"
+}
+
+main "$@"
