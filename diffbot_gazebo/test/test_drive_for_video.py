@@ -183,4 +183,4 @@ class TestVideoDriver(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    rostest.rosrun('diffbot_gazebo', 'drive_for_video', TestVideoDriver)
+    rostest.rosrun('diffbot_gazebo', 'test_drive_for_video', TestVideoDriver)

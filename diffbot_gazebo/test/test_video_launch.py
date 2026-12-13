@@ -1,9 +1,16 @@
 """Agreement between the video launch file and the launch files of sim_drive.launch."""
+from pathlib import Path
 import shlex
+import sys
 import unittest
 
-from test_ekf_switch import LaunchConfiguration
-from test_ekf_switch import load
+# Catkin runs each nose test file without adding its directory to the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from test_ekf_switch import LaunchConfiguration
+    from test_ekf_switch import load
+finally:
+    sys.path.pop(0)
 
 MODELS = ('diffbot', 'remo')
 
