@@ -21,7 +21,7 @@ cd ~/catkin_ws && vcs status src
 ```
 
 1. If you downloaded Remo's STL files, back up `src/remo_description/meshes/` and `src/remo_description/stl_download_config.yaml` outside Git and outside the container. Verify the backup. Never stage or commit the downloads or their configuration.
-2. The upgrade from 2.7.0 removes seven tracked placeholders. A downloaded file in place of a placeholder can block the checkout. For each such file you backed up, restore the empty placeholder from the current revision. For the wheel, for example, run `git -C src/remo_description restore --source=HEAD --staged --worktree -- meshes/components/wheel.stl`.
+2. Once you have verified the backup, restore every tracked placeholder you replaced locally. The upgrade from 2.7.0 removes seven placeholders. Replacements for the placeholders that remain also count as local changes. For the wheel, for example, run `git -C src/remo_description restore --source=HEAD --staged --worktree -- meshes/components/wheel.stl`.
 3. Save any code changes on a branch and check `vcs status src` again. Continue only with clean checkouts.
 
 In `~/catkin_ws`, import [`diffbot_dev.repos`](diffbot_dev.repos) without `--skip-existing` to update existing checkouts too. On Remo's Raspberry Pi use [`remo_robot.repos`](remo_robot.repos) in the import command instead. The last two commands print the checked-out commits and their tags.
@@ -42,7 +42,7 @@ rosdep install --from-paths src --ignore-src --rosdistro noetic -y &&
     source devel/setup.bash
 ```
 
-After a successful build, copy back only the STL files you need that still have placeholders in `remo_description`. Leave the removed files out.
+After a successful build, copy back a saved STL file only if the updated `remo_description` still has a tracked placeholder at that path. Leave the seven removed paths out.
 
 ## Build and test
 

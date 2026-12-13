@@ -75,6 +75,7 @@ check_component_meshes() {
 start_roscore() {
     echo "== roscore starts"
     roscore > /tmp/roscore.log 2>&1 &
+    readonly ROSCORE_PID=$!
     local attempt
     for ((attempt = 0; attempt < ROSCORE_ATTEMPTS; attempt++)); do
         rosparam get /rosdistro > /dev/null 2>&1 && break
@@ -83,14 +84,28 @@ start_roscore() {
     rosparam get /rosdistro
 }
 
-check_launch_files() {
+check_bringup_launch_files() {
     echo "== The launch files parse"
     local model
     for model in remo diffbot; do
         roslaunch --nodes diffbot_bringup bringup.launch model:="$model"
     done
-    # The lidar driver in the robot's namespace, so its scans are on /diffbot/scan
+}
+
+check_lidar_namespace() {
+    # --nodes gives the full node name without starting the lidar driver.
     roslaunch --nodes diffbot_bringup lidar.launch | grep -x /diffbot/rplidarNode
+}
+
+check_launch_files() {
+    check_bringup_launch_files
+    check_lidar_namespace
+}
+
+start_bringup() {
+    echo "== Remo's bringup starts without hardware: the model loads and both controllers run"
+    roslaunch diffbot_bringup bringup.launch model:=remo > /tmp/bringup.log 2>&1 &
+    readonly BRINGUP_PID=$!
 }
 
 wait_for_controllers() {
@@ -107,12 +122,23 @@ wait_for_controllers() {
     [ "$running" -eq 2 ] || { cat /tmp/bringup.log; return 1; }
 }
 
-check_bringup() {
-    echo "== Remo's bringup starts without hardware: the model loads and both controllers run"
-    roslaunch diffbot_bringup bringup.launch model:=remo > /tmp/bringup.log 2>&1 &
-    wait_for_controllers
+check_odometry_topic() {
     rostopic list | grep -x /diffbot/mobile_base_controller/odom
+}
+
+check_robot_description() {
     rosparam get /diffbot/robot_description | grep -c '<link ' > /dev/null
+}
+
+start_and_check_bringup() {
+    start_bringup
+    wait_for_controllers
+    check_odometry_topic
+    check_robot_description
+}
+
+stop_bringup_and_roscore() {
+    kill "$BRINGUP_PID" "$ROSCORE_PID"
 }
 
 main() {
@@ -121,10 +147,9 @@ main() {
     expand_models
     check_component_meshes /tmp/remo.urdf
     start_roscore
-    local -r roscore_pid=$!
     check_launch_files
-    check_bringup
-    kill "$!" "$roscore_pid"
+    start_and_check_bringup
+    stop_bringup_and_roscore
     echo "Smoke test passed"
 }
 

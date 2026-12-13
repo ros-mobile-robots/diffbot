@@ -17,7 +17,7 @@ class ModelPin(NamedTuple):
     version: str
 
 
-def model_pin(manifest: str, package: str) -> ModelPin:
+def read_model_pin(manifest: str, package: str) -> ModelPin:
     """Read the required URL and version for one package from a vcstool file."""
     with (REPOSITORY_ROOT / manifest).open() as stream:
         entry = yaml.safe_load(stream)['repositories']['src/' + package]
@@ -29,8 +29,8 @@ class TestWorkspaceManifests(unittest.TestCase):
 
     def assert_same_pin(self, package: str) -> None:
         """Check the two manifests for one shared model package."""
-        self.assertEqual(model_pin('diffbot_dev.repos', package),
-                         model_pin('remo_robot.repos', package),
+        self.assertEqual(read_model_pin('diffbot_dev.repos', package),
+                         read_model_pin('remo_robot.repos', package),
                          f'{package} differs between diffbot_dev.repos and remo_robot.repos')
 
     def test_workspaces_use_the_same_remo_description_pin(self) -> None:

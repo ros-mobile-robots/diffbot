@@ -50,7 +50,7 @@ cd diffbot
   devcontainer exec --workspace-folder . --config .devcontainer/noetic/devcontainer.json bash
   ```
 
-Creating the container clones `rplidar_ros`, `remo_description` and `robot_component_models`, installs the packages' dependencies with [rosdep](https://ros-mobile-robots.com/processing_units/ros-setup/#dependencies-rosdep) and builds the workspace `~/catkin_ws` with [catkin](https://ros-mobile-robots.com/processing_units/ros-setup/#build-tool-catkin_tools). The first start takes a few minutes. Your clone is mounted at `~/catkin_ws/src/diffbot`.
+Creating the container clones [`rplidar_ros`](https://github.com/ros-mobile-robots/rplidar_ros/blob/0c474e311f925f81ffba97313745f80a2de02e68/README.md), [`remo_description`](https://ros-mobile-robots.com/packages/remo_description/) and [`robot_component_models`](https://github.com/ros-mobile-robots/robot_component_models/blob/1.0.0/README.md#parts). The setup script installs the packages' dependencies with [rosdep](https://ros-mobile-robots.com/processing_units/ros-setup/#dependencies-rosdep) and builds the workspace `~/catkin_ws` with [catkin](https://ros-mobile-robots.com/processing_units/ros-setup/#build-tool-catkin_tools). The first start takes a few minutes. Your clone is mounted at `~/catkin_ws/src/diffbot`.
 
 If the list of repositories or their versions changes, [update the existing workspace](CONTRIBUTING.md#update-an-existing-workspace) before rebuilding. For changes to the code alone, build again in the container.
 
@@ -125,7 +125,7 @@ Run one activity at a time: stop it with Ctrl+C in each of its terminals before 
   rosrun map_server map_saver -f ~/map
   ```
 
-The three `diffbot.launch` files above start Gazebo with DiffBot. Add `model:=remo` to them for Remo. With the public workspace, RViz and Gazebo show Remo's computer, breadboard, Teensy, laser scanner, both drive wheels and the Raspberry Pi camera if selected. The caster ball is a sphere. [Mesh Files in `remo_description`](https://github.com/ros-mobile-robots/remo_description/blob/bf28bd4107c2c9d0b3f9a49b6753ddf87bafcbc6/README.md#mesh-files) explains which shapes come from `robot_component_models` and how to get the separate STL files for the chassis, OAK cameras and other parts.
+The three `diffbot.launch` files above start Gazebo with DiffBot. Add `model:=remo` to them for Remo. With the public workspace, RViz and Gazebo show Remo's computer, breadboard, Teensy, laser scanner, both drive wheels and the Raspberry Pi camera if selected. The caster ball is a sphere. [Mesh Files in `remo_description`](https://github.com/ros-mobile-robots/remo_description/blob/bf28bd4107c2c9d0b3f9a49b6753ddf87bafcbc6/README.md#mesh-files) explains which shapes come from [`robot_component_models`](https://github.com/ros-mobile-robots/robot_component_models/blob/1.0.0/README.md#parts) and how to get the separate STL files for the chassis, OAK cameras and other parts.
 
 The three files take another world with `world_name`, for example `world_name:='$(find diffbot_gazebo)/worlds/turtlebot3_world.world'`. That world needs the [`turtlebot3_world` model](https://github.com/ROBOTIS-GIT/turtlebot3_simulations/tree/master/turtlebot3_gazebo/models/turtlebot3_world) in `~/.gazebo/models/`. With the dev container, that folder is inside the container. Navigation in it needs its map too: add `map_file:='$(find diffbot_navigation)/maps/map.yaml'`.
 
