@@ -64,13 +64,12 @@ test_recorder_preserves_both_files_when_the_directory_is_unreadable() {
     [[ $(< "$folder/diffbot_drive.json") == original ]]
 }
 
-test_recorder_refuses_the_directory_when_listing_fails() (
+test_recorder_refuses_the_directory_when_listing_fails() {
     mkdir "$sandbox/failing-list"
     printf '%s\n' '#!/bin/sh' 'exit 1' > "$sandbox/failing-list/ls"
     chmod +x "$sandbox/failing-list/ls"
-    export PATH="$sandbox/failing-list:$PATH"
-    assert_refusal "$sandbox/listing" 'cannot list'
-)
+    PATH="$sandbox/failing-list:$PATH" assert_refusal "$sandbox/listing" 'cannot list'
+}
 
 test_recorder_preserves_a_hidden_entry_when_the_directory_is_not_empty() {
     local folder=$sandbox/nonempty
