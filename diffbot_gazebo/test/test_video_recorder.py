@@ -145,7 +145,11 @@ class TestFrames(unittest.TestCase):
         # Seven dropped frames in eight seconds are inside 3%, eight are outside.
         for change in (-7, 7):
             end = END._replace(frames=END.frames + change)
-            encoder.check_frame_rate(encoder.measure_frame_rate(DRIVE._replace(end=end)), RATE)
+            try:
+                rate = encoder.measure_frame_rate(DRIVE._replace(end=end))
+                encoder.check_frame_rate(rate, RATE)
+            except ValueError as error:
+                self.fail(f'{change:+d} frames: {error}')
         for change in (-8, 8):
             end = END._replace(frames=END.frames + change)
             with self.assertRaisesRegex(ValueError, 'lockstep', msg=f'{change} frames'):
@@ -164,7 +168,10 @@ class TestVideo(unittest.TestCase):
     def test_encoder_accepts_a_matching_stream_within_one_frame_of_duration(self) -> None:
         for offset in (-1, 0, 1):
             video = VIDEO._replace(duration=VIDEO.duration + offset / RATE)
-            encoder.check_video(video, CAMERA, CLIP)
+            try:
+                encoder.check_video(video, CAMERA, CLIP)
+            except ValueError as error:
+                self.fail(f'duration offset {offset:+d} frames: {error}')
 
     def test_encoder_rejects_each_wrong_stream_property(self) -> None:
         cases = (

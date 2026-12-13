@@ -2,6 +2,7 @@
 # The Dev container workflow runs these tests on Linux without ROS or Gazebo.
 # 1. Check the recorder's refusals, publication and exit trap in private folders.
 # 2. Run the recorder's shutdown with a launcher that leaves a new session behind.
+# 3. Check that the driver and encoder fail at their wall time limits.
 set -euo pipefail
 
 test_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -64,7 +65,10 @@ test_recorder_preserves_both_files_when_the_directory_is_unreadable() {
 }
 
 test_recorder_refuses_the_directory_when_listing_fails() (
-    ls() { return 1; }
+    mkdir "$sandbox/failing-list"
+    printf '%s\n' '#!/bin/sh' 'exit 1' > "$sandbox/failing-list/ls"
+    chmod +x "$sandbox/failing-list/ls"
+    export PATH="$sandbox/failing-list:$PATH"
     assert_refusal "$sandbox/listing" 'cannot list'
 )
 

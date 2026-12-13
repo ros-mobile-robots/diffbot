@@ -178,10 +178,11 @@ def drive_and_measure(cmd_vel: rospy.Publisher, frames_dir: str, pad: float) -> 
         drive(cmd_vel, motion)
         stop(cmd_vel)
     end = mark(frames_dir)
-    rospy.sleep(pad + END_MARGIN)
+    # The stepped-clock test waits for this measurement before advancing past the end mark.
     rospy.loginfo('Drove %.1f s of simulation time in %.1f s of wall time, the camera saved '
                   '%d frames', end.sim_time - start.sim_time, end.wall_time - start.wall_time,
                   end.frames - start.frames)
+    rospy.sleep(pad + END_MARGIN)
     return Drive(CMD_VEL_TOPIC, COMMAND_RATE, MOTIONS, STOP_TIME, pad, start, end)
 
 
