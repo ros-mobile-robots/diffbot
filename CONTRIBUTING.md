@@ -8,16 +8,41 @@ The documentation's [Contributing](https://ros-mobile-robots.com/development/) s
 
 ## Set up
 
-The quickest working setup is the dev container in [`.devcontainer/noetic`](.devcontainer/noetic): open your clone in VS Code and choose **Reopen in Container**. It has ROS Noetic, Gazebo 11 and everything the packages need, clones `remo_description`, at the version pinned in [`diffbot_dev.repos`](diffbot_dev.repos), and `rplidar_ros`, and builds the workspace in `~/catkin_ws`. CI builds the same image. Without the container, follow the [installation steps](README.md#build) in the README.
+The quickest working setup is the dev container in [`.devcontainer/noetic`](.devcontainer/noetic): open your clone in VS Code and choose **Reopen in Container**. It has ROS Noetic, Gazebo 11 and everything the packages need, clones `remo_description`, `robot_component_models` and `rplidar_ros` at the versions in [`diffbot_dev.repos`](diffbot_dev.repos), and builds the workspace in `~/catkin_ws`. CI builds the same image. Without the container, follow the [installation steps](README.md#build) in the README.
 
-When the pin moves to a new version, an existing workspace keeps its old checkout of `remo_description`, because the setup doesn't replace repositories that are already there. Check out the new version yourself, then build again. If `git status` shows changes of your own, commit them on a branch first: the checkout would either stop on them or carry them over to the new version.
+### Update an existing workspace
+
+Start with an updated `src/diffbot` clone. The dev container's setup and Remo's Raspberry Pi setup use `vcs import --skip-existing`. With the updated file they can add a missing repository, but they leave existing checkouts at their old versions. A build can succeed with the wrong model.
+
+In the dev container or your own workspace, check for local changes before importing anything.
 
 ```bash
-cd ~/catkin_ws/src/remo_description
-git status                                          # no changes of your own?
-git fetch --tags
-git checkout 2.7.0                                  # the version in diffbot_dev.repos
+cd ~/catkin_ws && vcs status src
 ```
+
+1. If you downloaded Remo's STL files, back up `src/remo_description/meshes/` and `src/remo_description/stl_download_config.yaml` outside Git and outside the container. Verify the backup. Never stage or commit the downloads or their configuration.
+2. Once you have verified the backup, restore every tracked placeholder you replaced locally. The upgrade from 2.7.0 removes seven placeholders. Replacements for the placeholders that remain also count as local changes. For the wheel, for example, run `git -C src/remo_description restore --source=HEAD --staged --worktree -- meshes/components/wheel.stl`.
+3. Save any code changes on a branch and check `vcs status src` again. Continue only with clean checkouts.
+
+In `~/catkin_ws`, import [`diffbot_dev.repos`](diffbot_dev.repos) without `--skip-existing` to update existing checkouts too. On Remo's Raspberry Pi use [`remo_robot.repos`](remo_robot.repos) in the import command instead. The last two commands print the checked-out commits and their tags.
+
+```bash
+vcs import < src/diffbot/diffbot_dev.repos &&
+    git -C src/remo_description log -1 --format='%H %D' &&
+    git -C src/robot_component_models log -1 --format='%H %D'
+```
+
+Stop on any error. If vcstool reports `Path already exists and contains a different repository`, check the clone's remotes with `git -C src/<folder> remote -v`. Only if it's the same repository, add the manifest's exact URL as a second remote with `git -C src/<folder> remote add vcs <url>`. Keep the original remote and repeat the import.
+
+Compare both commits or tags with the corresponding `version` entries in the file you imported. If either differs, stop and fix the checkout. Only when both match, install the dependencies, build and load the workspace.
+
+```bash
+rosdep install --from-paths src --ignore-src --rosdistro noetic -y &&
+    catkin build &&
+    source devel/setup.bash
+```
+
+After a successful build, copy back a saved STL file only if the updated `remo_description` still has a tracked placeholder at that path. Leave the seven removed paths out.
 
 ## Build and test
 
