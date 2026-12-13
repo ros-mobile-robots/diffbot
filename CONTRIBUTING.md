@@ -54,6 +54,12 @@ cd diffbot_firmware
 
 CI runs on every pull request: [industrial_ci](https://github.com/ros-industrial/industrial_ci) builds and tests the workspace for Noetic, the firmware is built for both boards and its unit tests run, and the dev container image is built.
 
+To see DiffBot drive in Gazebo, ask a maintainer to add the `sim-video` label to your pull request or run **Simulation video** on a branch from the Actions tab. To request another recording, remove the label and add it again. A new request cancels an active recording for the same pull request or branch. The workflow starts a separate drive after the workspace builds. DiffBot follows the simulation test's commands. The video cannot show why a particular test failed.
+
+The run summary links the MP4, a JSON file with the commands and settings, the wheel credit and the logs for 14 days. If recording fails, check the recording step and any logs linked in the summary. In the dev container, run [`rosrun diffbot_gazebo record_drive_video.sh`](diffbot_gazebo/scripts/record_drive_video.sh) for the same drive. Keep `wheel.LICENSE.md` with the video.
+
+[Wheel D65x25](https://grabcad.com/library/wheel-d65x25-1) by **KlimukVI**, published on GrabCAD on 2019-05-08 as "Wheel D65x25 for Arduino car project".
+
 ## Pull requests
 
 - **One topic:** one feature or fix per pull request. Keep unrelated changes for another PR.

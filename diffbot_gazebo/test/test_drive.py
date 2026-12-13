@@ -33,12 +33,12 @@ MODEL_STATES_TOPIC = '/gazebo/model_states'
 # Name of the spawned model in Gazebo, the same for DiffBot and Remo (diffbot_view.launch)
 MODEL_NAME = 'diffbot'
 
-# The two tests' commands, each sent for DURATION seconds of simulation time
-DURATION = 3.0  # s
+# The recorder repeats these commands and stops (scripts/drive_for_video.py).
+DURATION = 3.0  # s of simulation time per command
+STOP_TIME = 1.0  # s of simulation time at rest after each motion
 FORWARD_VELOCITY = 0.2  # m/s
 TURN_VELOCITY = 0.5  # rad/s
-# How often drive() sends the command. The controller stops the robot when no command arrives
-# for 0.5 s (diff_drive_controller's default cmd_vel_timeout), and drive() checks the end time
+# The controller's default cmd_vel_timeout is 0.5 s. drive() checks the end time
 # once per cycle, so the robot drives nominally up to one cycle too long, here 1 cm or 0.025 rad.
 # A late wake-up or message can add more; the tolerances leave room for it
 COMMAND_RATE = 20  # Hz
@@ -159,7 +159,7 @@ class TestDrive(unittest.TestCase):
     def stop(self) -> None:
         """Send a zero velocity and wait a second for the robot to come to rest."""
         self.cmd_vel.publish(Twist())
-        rospy.sleep(1.0)
+        rospy.sleep(STOP_TIME)
 
     def measure_motion(self, linear_velocity: float, angular_velocity: float,
                        duration: float) -> Tuple[RelativePose, RelativePose]:
