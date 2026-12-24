@@ -5,6 +5,8 @@
 #ifndef ADAFRUIT_MOTOR_CONTROLLER_H
 #define ADAFRUIT_MOTOR_CONTROLLER_H
 
+#include <stdint.h>
+
 // The special bit of code in this example is the use of Arduino's Wire library. 
 // Wire is a I2C library that simplifies reading and writing to the I2C bus.
 #include <Wire.h>
@@ -58,6 +60,14 @@ namespace diffbot {
              * A positive \p value results in the motor spinning forward.
              * Negative \p value rotates the motor backward and
              * a zero value stops the motor (releases the current).
+             *
+             * The library writes the two direction outputs and the PWM output of a motor one after
+             * the other, each with its own I2C transfer. Before a new direction and for a zero
+             * value, this method first switches the PWM output off, so that the old duty isn't
+             * applied in the new direction. It uses the library's fullOff() for that: the
+             * library's own setSpeed(0) writes the same count for on and off, which the datasheet
+             * of the PCA9685, the PWM chip, advises against. The library doesn't report a failed
+             * transfer, so this method can't notice one.
              * 
              * \note for more details see
              * https://learn.adafruit.com/adafruit-stepper-dc-motor-featherwing/library-reference
@@ -71,6 +81,10 @@ namespace diffbot {
         private:
             // Pointer to the motor that is controlled by this motor controller.
             Adafruit_DCMotor *pMotor_;
+            // The last command that was passed to the motor's run(): FORWARD, BACKWARD or RELEASE.
+            // It starts as RELEASE, so that the first motion calls fullOff() too. The library's
+            // begin() doesn't call it
+            uint8_t last_run_command_ = RELEASE;
     };
 
 }

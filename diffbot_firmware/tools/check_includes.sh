@@ -129,7 +129,10 @@ pc_test_flags() {
                         '-I.pio/libdeps/native/Rosserial Arduino Library/src')
     else
         googletest=.pio/libdeps/native_googletest/googletest
-        compile_flags+=("-I$googletest/googlemock/include" "-I$googletest/googletest/include")
+        # The last folder has the stand-ins for Arduino libraries, as in this environment's
+        # build_flags in platformio.ini
+        compile_flags+=("-I$googletest/googlemock/include" "-I$googletest/googletest/include"
+                        -Itest/fakes/arduino_libraries)
     fi
 }
 
