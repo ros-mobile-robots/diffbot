@@ -229,8 +229,11 @@ namespace diffbot {
          * commanded angular velocity vs measured angular velocity
          * (e.g. diffbot::PID::error_ = \ref wheel_cmd_velocity_left_ - \ref measured_angular_velocity_left_)
          * 
-         * PID::compute() limits the output to PWM_MIN through PWM_MAX. The integral can still grow
-         * while the output is limited, so eStop() resets the stored PID state.
+         * PID::compute() limits the output to PWM_MIN through PWM_MAX. At a target of zero, the
+         * PID uses no integral, only its P and D parts. The outputs are cut to whole numbers. A
+         * zero, also from an output such as -0.22, releases the motor. Every other number drives
+         * the motor in one of the two directions. \ref eStop always releases both motors,
+         * whatever their speeds are.
          * The computed and capped PID values are then set using the \ref diffbot::MotorControllerIntf::setSpeed method
          * for the left and right motors \ref p_motor_controller_left_ and \ref p_motor_controller_right_.
          * 
@@ -479,8 +482,7 @@ void diffbot::BaseController<TMotorController, TMotorDriver>::write()
     //motor_cmd_right_ = map(wheel_cmd_velocity_right_, -max_angular_velocity_, max_angular_velocity_, PWM_MIN, PWM_MAX);
 
     // Compute each motor output from target minus measured angular velocity.
-    // PID::compute() limits the output to PWM_MIN through PWM_MAX. The integral can still grow
-    // while the output is limited, so eStop() resets the stored PID state
+    // PID::compute() limits the output to PWM_MIN through PWM_MAX
     motor_cmd_left_ = motor_pid_left_.compute(wheel_cmd_velocity_left_, joint_state_left_.angular_velocity_);
     motor_cmd_right_ = motor_pid_right_.compute(wheel_cmd_velocity_right_, joint_state_right_.angular_velocity_);
 
