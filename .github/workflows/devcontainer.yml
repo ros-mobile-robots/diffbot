@@ -1,5 +1,5 @@
-# Builds the ROS 1 Noetic dev container, the same environment developers use,
-# and builds the catkin workspace inside it. This keeps .devcontainer/noetic working.
+# On pull requests, pushes to noetic-devel and manual runs, check the Noetic development
+# environment independently of industrial_ci, which builds in its own container.
 
 name: Dev container
 
@@ -9,11 +9,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   noetic:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check recorder output and shutdown without Gazebo
+        run: bash diffbot_gazebo/test/test_record_drive_video.sh
       # Creating the container runs .devcontainer/noetic/setup.sh, which builds the workspace
       - uses: devcontainers/ci@v0.3
         with:
@@ -21,6 +26,7 @@ jobs:
           push: never
           runCmd: >-
             bash -c "source ~/catkin_ws/devel/setup.bash
+            && python3 ~/catkin_ws/src/diffbot/scripts/test_sim_video_workflow.py
             && cd ~/catkin_ws
             && catkin build --no-status --catkin-make-args run_tests
             && catkin_test_results build"

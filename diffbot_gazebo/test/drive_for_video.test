@@ -1,0 +1,8 @@
+<launch>
+    <!-- catkin runs test_drive_for_video.py with simulation time. The test starts the video
+         driver and supplies the clock, odometry and frame names without starting Gazebo. -->
+    <param name="use_sim_time" value="true"/>
+    <!-- rostest uses test-name as the node name. The driver registers /drive_for_video. -->
+    <test test-name="test_drive_for_video" pkg="diffbot_gazebo" type="test_drive_for_video.py"
+          time-limit="120"/>
+</launch>
