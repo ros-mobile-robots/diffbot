@@ -1,5 +1,5 @@
-# Builds the ROS 1 Noetic dev container, the same environment developers use,
-# and builds the catkin workspace inside it. This keeps .devcontainer/noetic working.
+# On pull requests and pushes to noetic-devel, build and test in the same ROS Noetic
+# dev container developers use. This checks the container setup as well as the packages.
 
 name: Dev container
 
@@ -9,12 +9,16 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   noetic:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # Creating the container runs .devcontainer/noetic/setup.sh, which builds the workspace
+      # setup.sh builds the workspace. Check the two manifests here because the dev
+      # container has PyYAML and this workflow runs for a change to either file.
       - uses: devcontainers/ci@v0.3
         with:
           configFile: .devcontainer/noetic/devcontainer.json
@@ -22,5 +26,6 @@ jobs:
           runCmd: >-
             bash -c "source ~/catkin_ws/devel/setup.bash
             && cd ~/catkin_ws
+            && python3 src/diffbot/scripts/test_workspace_manifests.py
             && catkin build --no-status --catkin-make-args run_tests
             && catkin_test_results build"
